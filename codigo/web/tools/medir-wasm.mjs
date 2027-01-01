@@ -1,0 +1,14 @@
+import{randomBytes}from'node:crypto';
+import{initWasmEngine,createWhatsAppClient,getWasmMemoryBytes}from'@oxidezap/whatsapp-rust-bridge';
+initWasmEngine();
+const kv=new Map(),k=(s,x)=>s+'\0'+x;
+const store={get:async(s,x)=>kv.get(k(s,x))??null,set:async(s,x,v)=>{kv.set(k(s,x),v.slice())},delete:async(s,x)=>{kv.delete(k(s,x))},commitPatch:async()=>{},commitSnapshot:async()=>{},touchTcTokenSenderTimestamp:async()=>{},storeReceivedTcToken:async()=>{}};
+const c=await createWhatsAppClient({connect(){},send(){},disconnect(){}},{execute:async()=>({statusCode:500,body:new Uint8Array()})},null,store);
+const mb=n=>(n/1048576).toFixed(1)+' MB',N=100<<20;
+const before=getWasmMemoryBytes();let left=N;const chunk=randomBytes(65536);
+await c.encryptMediaStream(new ReadableStream({pull(ct){if(!left)return ct.close();left-=65536;ct.enqueue(new Uint8Array(chunk))}}),new WritableStream({write(){}}),'document');
+const mid=getWasmMemoryBytes();
+await Promise.race([c.uploadMedia(new Uint8Array(N),'document').catch(e=>console.log('uploadMedia sin red:',String(e.message||e).slice(0,80))),new Promise(r=>setTimeout(r,8000))]);
+console.log('WASM inicial',mb(before),'| tras cifrar 100MB en streaming',mb(mid),'| tras uploadMedia (ruta antigua)',mb(getWasmMemoryBytes()));
+const s=randomBytes(8<<20);console.log('respuesta HTTP de 8 MB como texto JS (0.9.2):',mb(('['+s.join(', ')+']').length),'caracteres');
+process.exit(0);

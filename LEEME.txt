@@ -1,0 +1,38 @@
+FORTUNE BROWSER 0.9.9 — PAQUETE PORTÁTIL CON PROTON VPN
+
+INICIO
+1. Extrae todo el ZIP en una carpeta local.
+2. Ejecuta FortuneBrowser.exe.
+3. Mantén junto al ejecutable WebView2Loader.dll, la carpeta extensions, wa y lists.
+4. Pulsa VPN en la barra superior: el panel oficial de Proton se despliega anclado al botón, dentro de Fortune.
+5. Inicia sesión con tu cuenta Proton y conecta desde la extensión oficial.
+
+PROTON VPN
+- Se integra la extensión oficial Proton VPN para Chromium, compilada desde su repositorio público.
+- La extensión y sus recursos se incluyen en extensions/proton.
+- El panel Proton se muestra como un desplegable integrado, sin abrir una pestaña aparte ni una ventana con título «Chrome Extension».
+- Haz clic fuera del panel o pulsa Escape para cerrarlo; la sesión se conserva en el perfil habitual de Fortune.
+- La VPN actúa sobre el tráfico web de las vistas WebView2 de Fortune.
+- Los módulos externos que abren sus propias conexiones de red no quedan cubiertos por la extensión.
+- Se necesita un WebView2 Runtime compatible con extensiones (versión 120.0.2210.55 o posterior).
+- La disponibilidad de las funciones de Proton depende de la compatibilidad de sus APIs con WebView2. La primera compilación no sustituye las pruebas de inicio de sesión, conexión, cambio de servidor y desconexión.
+
+PESTAÑAS
+- Arrastra una pestaña para cambiarla de posición; la inserción se indica con una línea resaltada y el movimiento se anima.
+- Con muchas pestañas, desplázate horizontalmente por la barra superior.
+- Las animaciones respetan la opción de movimiento reducido de Windows.
+
+DATOS Y PERFILES
+- Los datos persistentes siguen en %LOCALAPPDATA%\Fortune.
+- El perfil WebView2 sigue en %LOCALAPPDATA%\Fortune\perfil.
+- Los perfiles locales personalizan nombre, fotografía y bienvenida; comparten cookies, historial, marcadores y sesión de WhatsApp. No son perfiles aislados.
+- Las versiones anteriores se migran sin borrar cookies ni la sesión de WhatsApp.
+
+COMPILAR
+- Windows x64 con Node.js 22, Corepack/pnpm y Rust/MSVC: ejecuta build-release.bat.
+- El script descarga la revisión fijada de la extensión oficial Proton VPN, compila sus archivos y los empaqueta con Fortune.
+- Alternativamente, sube el proyecto a GitHub y descarga el artefacto FortuneBrowser-0.9.9-Windows-x64 desde Actions.
+
+DIAGNÓSTICO
+Si Fortune no inicia, revisa %LOCALAPPDATA%\Fortune\startup.log.
+No compartas cookies, perfiles ni credenciales de Proton.

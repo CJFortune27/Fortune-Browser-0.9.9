@@ -1,0 +1,14 @@
+#include <windows.h>
+1 ICON "src/fortune.ico"
+
+// Entrada de texto para prompt(); alert() y confirm() usan MessageBox.
+101 DIALOGEX 0, 0, 260, 96
+STYLE DS_MODALFRAME | DS_CENTER | DS_SHELLFONT | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Fortune Browser"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", 1001, 8, 8, 244, 40, SS_NOPREFIX
+    EDITTEXT 1002, 8, 52, 244, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "Aceptar", 1, 148, 74, 50, 15, WS_TABSTOP
+    PUSHBUTTON "Cancelar", 2, 202, 74, 50, 15, WS_TABSTOP
+END

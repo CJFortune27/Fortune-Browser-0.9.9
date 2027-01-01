@@ -1,0 +1,17 @@
+# Pruebas de los módulos sin dependencia de Windows (usan los mismos archivos de ../src).
+[package]
+name = "fortune-host-tests"
+version = "0.9.8"
+edition = "2021"
+[workspace]
+[dependencies]
+serde_json = "1"
+url = "2.5"
+tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+ureq = "3"
+base64 = "0.22"
+aes = "0.8"
+cbc = "0.1"
+hmac = "0.12"
+sha2 = "0.10"
+hkdf = "0.12"
