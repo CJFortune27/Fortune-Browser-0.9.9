@@ -4553,7 +4553,7 @@ mod stabilization_tests {
 
     #[test]
     fn new_tab_receives_active_profile_name_as_json_data() {
-        let mut prefs = Preferences {
+        let prefs = Preferences {
             profile_name: "Fortune Tester".into(),
             ..Preferences::default()
         };
