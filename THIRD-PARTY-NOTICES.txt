@@ -1,0 +1,28 @@
+THIRD-PARTY NOTICES
+====================
+
+Proton VPN Browser Extension
+----------------------------
+Component: Proton VPN Browser Extension (the upstream extension is built and
+packaged by Fortune Browser; it is not authored by Fortune Browser).
+Project: https://github.com/ProtonVPN/proton-vpn-browser-extension
+Pinned source commit: f0399240263d523b9829b153332a92422b6869c8
+License: GNU General Public License, version 3.0 (GPL-3.0).
+The corresponding license text is included at LICENSES/GPL-3.0.txt.
+
+Fortune Browser is an independent, unofficial project. It is not affiliated
+with, endorsed by, sponsored by, or an official product of Proton AG or
+Proton VPN. "Proton VPN" is a trademark of its respective owner.
+
+EasyList and EasyPrivacy
+------------------------
+Components: lists/easylist.txt and lists/easyprivacy.txt
+Project: https://github.com/easylist/easylist
+Authors: The EasyList authors (https://easylist.to/)
+License: dual-licensed under GNU GPL version 3 or (at your option) any later
+version, OR Creative Commons Attribution-ShareAlike 3.0 Unported.
+The license texts are included at LICENSES/GPL-3.0.txt and
+LICENSES/CC-BY-SA-3.0.txt. Attribution: "The EasyList authors".
+
+The filter subscriptions are maintained independently by their respective
+authors and may be updated separately from Fortune Browser.
