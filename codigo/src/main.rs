@@ -1047,11 +1047,9 @@ fn build_history_suggestions(
     // en el historial, conserve la etiqueta de marcador y no se duplique.
     for (recency, record) in bookmarks.iter().enumerate() {
         let key = format!("url:{}", record.url.to_lowercase());
-        if positions.contains_key(&key) {
-            continue;
-        }
-        positions.insert(key, items.len());
-        items.push(HistorySuggestion {
+        if let std::collections::hash_map::Entry::Vacant(entry) = positions.entry(key) {
+            entry.insert(items.len());
+            items.push(HistorySuggestion {
             value: record.url.clone(),
             label: if record.title.trim().is_empty() {
                 record.url.clone()
@@ -1093,11 +1091,14 @@ fn build_history_suggestions(
             if search { "search" } else { "url" },
             value.to_lowercase()
         );
-        if let Some(index) = positions.get(&key).copied() {
-            items[index].visits = items[index].visits.saturating_add(record.visits.max(1));
+        let index = items.len();
+        if let std::collections::hash_map::Entry::Occupied(entry) = positions.entry(key) {
+            let item_index = *entry.get();
+            items[item_index].visits = items[item_index].visits.saturating_add(record.visits.max(1));
             continue;
+        } else {
+            positions.insert(key, index);
         }
-        positions.insert(key, items.len());
         items.push(HistorySuggestion {
             value,
             label,
