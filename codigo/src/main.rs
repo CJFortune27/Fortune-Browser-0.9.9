@@ -46,6 +46,120 @@ const NEW_TAB_URL: &str = "fortune://newtab";
 const MAX_WALLPAPER_DATA_URL: usize = 6 * 1024 * 1024;
 const PROTON_POPUP_URL: &str = "chrome-extension://jplgfhpmjnbigmhklmmbgecoobifkmpa/popup.html";
 
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct OpenFileNameW {
+    struct_size: u32,
+    owner: isize,
+    instance: isize,
+    filter: *const u16,
+    custom_filter: *mut u16,
+    max_custom_filter: u32,
+    filter_index: u32,
+    file: *mut u16,
+    max_file: u32,
+    file_title: *mut u16,
+    max_file_title: u32,
+    initial_dir: *const u16,
+    title: *const u16,
+    flags: u32,
+    file_offset: u16,
+    file_extension: u16,
+    default_extension: *const u16,
+    custom_data: isize,
+    hook: *mut std::ffi::c_void,
+    template_name: *const u16,
+    reserved: *mut std::ffi::c_void,
+    reserved_dword: u32,
+    flags_ex: u32,
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "comdlg32")]
+extern "system" {
+    fn GetSaveFileNameW(file_name: *mut OpenFileNameW) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn choose_download_path(owner: isize, suggested: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    let filter: Vec<u16> = "Todos los archivos\\0*.*\\0\\0".encode_utf16().collect();
+    let title: Vec<u16> = "Guardar descarga — Fortune Browser"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut file_buffer = vec![0u16; 32_768];
+    if let Some(name) = suggested.file_name() {
+        let suggested_name: Vec<u16> = name.encode_wide().collect();
+        let copy_len = suggested_name.len().min(file_buffer.len().saturating_sub(1));
+        file_buffer[..copy_len].copy_from_slice(&suggested_name[..copy_len]);
+    }
+    let initial_dir = suggested
+        .parent()
+        .filter(|path| path.is_dir())
+        .map(|path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
+    let extension = suggested.extension().map(|value| {
+        value.encode_wide().chain([0]).collect::<Vec<_>>()
+    });
+    let initial_dir_ptr = initial_dir
+        .as_ref()
+        .map_or(std::ptr::null(), |value| value.as_ptr());
+    let extension_ptr = extension
+        .as_ref()
+        .map_or(std::ptr::null(), |value| value.as_ptr());
+
+    let mut dialog = OpenFileNameW {
+        struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+        owner,
+        instance: 0,
+        filter: filter.as_ptr(),
+        custom_filter: std::ptr::null_mut(),
+        max_custom_filter: 0,
+        filter_index: 1,
+        file: file_buffer.as_mut_ptr(),
+        max_file: file_buffer.len() as u32,
+        file_title: std::ptr::null_mut(),
+        max_file_title: 0,
+        initial_dir: initial_dir_ptr,
+        title: title.as_ptr(),
+        // Explorer-style dialog, existing folders only, and an overwrite prompt.
+        flags: 0x0000_0002 | 0x0000_0004 | 0x0000_0008 | 0x0000_0800 | 0x0008_0000
+            | 0x0080_0000,
+        file_offset: 0,
+        file_extension: 0,
+        default_extension: extension_ptr,
+        custom_data: 0,
+        hook: std::ptr::null_mut(),
+        template_name: std::ptr::null(),
+        reserved: std::ptr::null_mut(),
+        reserved_dword: 0,
+        flags_ex: 0,
+    };
+
+    let accepted = unsafe { GetSaveFileNameW(&mut dialog) } != 0;
+    if !accepted {
+        return None;
+    }
+    let length = file_buffer
+        .iter()
+        .position(|value| *value == 0)
+        .unwrap_or(file_buffer.len());
+    if length == 0 {
+        return None;
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_wide(
+        &file_buffer[..length],
+    )))
+}
+
+struct PendingDownloadSave {
+    args: ICoreWebView2DownloadStartingEventArgs,
+    deferral: ICoreWebView2Deferral,
+    suggested_path: PathBuf,
+}
+
 fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
@@ -894,6 +1008,7 @@ enum Msg {
     DownloadProgress(u64, u64, u64),
     DownloadToast(String, bool),
     DownloadStarted(u32),
+    ChooseDownload(u64),
     PermissionResult(String),
     ProcessFailed(u32),
     CosmeticProbe(u32, String),
@@ -1544,6 +1659,18 @@ impl DownloadStore {
             .join(format!("{stem}-{}{}", self.next_id, extension))
     }
 
+    fn set_destination(&mut self, id: u64, path: &Path) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
+            return false;
+        };
+        if entry.status != "En curso" {
+            return false;
+        }
+        entry.path = path.to_string_lossy().to_string();
+        self.save();
+        true
+    }
+
     fn start(&mut self, tab_id: u32, url: String, path: PathBuf) {
         let entry = DownloadEntry {
             id: self.next_id,
@@ -1740,6 +1867,7 @@ impl DownloadStore {
 fn attach_download_progress(
     view: &ICoreWebView2,
     store: Rc<RefCell<DownloadStore>>,
+    pending_saves: Rc<RefCell<HashMap<u64, PendingDownloadSave>>>,
     tab_id: u32,
     proxy: tao::event_loop::EventLoopProxy<Msg>,
 ) -> windows_core::Result<()> {
@@ -1830,6 +1958,38 @@ fn attach_download_progress(
             }));
             let mut state_token = 0i64;
             operation.add_StateChanged(&state_handler, &mut state_token)?;
+
+            // El callback COM termina primero; el selector se abre después desde
+            // el event loop y el deferral mantiene la descarga pendiente.
+            let deferral = args.GetDeferral()?;
+            let pending = PendingDownloadSave {
+                args: args.clone(),
+                deferral: deferral.clone(),
+                suggested_path: PathBuf::from(&result_path),
+            };
+            let inserted = pending_saves
+                .try_borrow_mut()
+                .map(|mut items| {
+                    if items.contains_key(&download_id) {
+                        false
+                    } else {
+                        items.insert(download_id, pending);
+                        true
+                    }
+                })
+                .unwrap_or(false);
+            if !inserted {
+                let _ = args.SetCancel(true);
+                let _ = deferral.Complete();
+                return Ok(());
+            }
+            if proxy.send_event(Msg::ChooseDownload(download_id)).is_err() {
+                if let Ok(mut items) = pending_saves.try_borrow_mut() {
+                    items.remove(&download_id);
+                }
+                let _ = args.SetCancel(true);
+                let _ = deferral.Complete();
+            }
             Ok(())
         }));
         let mut token = 0i64;
@@ -2688,6 +2848,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut fullscreen: Option<bool> = None;
     let proxy = events.create_proxy();
     let permission_proxy = proxy.clone();
+    let pending_download_saves: Rc<RefCell<HashMap<u64, PendingDownloadSave>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let pending_saves_for_tabs = pending_download_saves.clone();
     // Conserva una copia para los callbacks del desplegable fuera de make_tab.
     let proton_popup_proxy = proxy.clone();
     let downloads_popup_proxy = proxy.clone();
@@ -2721,6 +2884,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let page_shield_active = page_shield_panel_active.clone();
         let nav_state = shared_state.clone();
         let download_store_start = shared_downloads.clone();
+        let page_pending_download_saves = pending_saves_for_tabs.clone();
         let is_new_tab = url == NEW_TAB_URL;
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_additional_browser_args(&tab_args)
@@ -2778,14 +2942,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 download_store_start
                     .borrow_mut()
                     .start(id, url, destination.clone());
-                let name = destination
-                    .file_name()
-                    .map(|value| value.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "archivo".into());
-                let _ = p_download_start.send_event(Msg::DownloadToast(
-                    format!("Descarga iniciada: {name}"),
-                    false,
-                ));
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
@@ -2903,8 +3059,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         win::attach(&page, id, p_open)?;
         attach_source_tracking(&page, id, proxy.clone());
-        let _ =
-            attach_download_progress(&page.webview(), shared_downloads.clone(), id, proxy.clone());
+        let _ = attach_download_progress(
+            &page.webview(),
+            shared_downloads.clone(),
+            page_pending_download_saves,
+            id,
+            proxy.clone(),
+        );
         if !is_new_tab {
             page.load_url(url)?;
         }
@@ -3134,6 +3295,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             tab.favicon_uri = None;
                         }
                         tab.url = url;
+                    }
+                }
+                Msg::ChooseDownload(id) => {
+                    let pending = pending_download_saves
+                        .try_borrow_mut()
+                        .ok()
+                        .and_then(|mut items| items.remove(&id));
+                    if let Some(pending) = pending {
+                        #[cfg(target_os = "windows")]
+                        {
+                            let selected = choose_download_path(window.hwnd(), &pending.suggested_path);
+                            let mut accepted = false;
+                            if let Some(path) = selected {
+                                use std::os::windows::ffi::OsStrExt;
+                                let path_wide: Vec<u16> =
+                                    path.as_os_str().encode_wide().chain([0]).collect();
+                                let path_pointer = PCWSTR(path_wide.as_ptr());
+                                let path_set = unsafe {
+                                    pending.args.SetResultFilePath(path_pointer)
+                                }
+                                .is_ok();
+                                let handled_set =
+                                    unsafe { pending.args.SetHandled(true) }.is_ok();
+                                let stored = downloads
+                                    .try_borrow_mut()
+                                    .map(|mut store| store.set_destination(id, &path))
+                                    .unwrap_or(false);
+                                accepted = path_set && handled_set && stored;
+                                if accepted {
+                                    let name = path
+                                        .file_name()
+                                        .map(|value| value.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| "archivo".into());
+                                    let _ = native_proxy.send_event(Msg::DownloadToast(
+                                        format!("Descarga iniciada: {name}"),
+                                        false,
+                                    ));
+                                    let _ = native_proxy.send_event(Msg::DownloadsChanged);
+                                }
+                            }
+                            if !accepted {
+                                let _ = unsafe { pending.args.SetCancel(true) };
+                                let _ = native_proxy.send_event(Msg::DownloadsChanged);
+                            }
+                            let _ = unsafe { pending.deferral.Complete() };
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        {
+                            let _ = unsafe { pending.args.SetCancel(true) };
+                            let _ = unsafe { pending.deferral.Complete() };
+                        }
                     }
                 }
                 Msg::DownloadStarted(id) => {
