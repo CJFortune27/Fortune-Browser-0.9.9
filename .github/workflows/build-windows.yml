@@ -148,8 +148,8 @@ jobs:
           $tag = 'v0.9.9'
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag FortuneBrowser-1.0.0-Preview-Windows-x64.zip --clobber
+            gh release upload $tag FortuneBrowser-Windows-x64.zip --clobber
           } else {
-            gh release create $tag FortuneBrowser-1.0.0-Preview-Windows-x64.zip --title 'Fortune Browser 0.9.9' --notes 'Portable Windows x64 build for Fortune Browser 0.9.9.' --target $env:GITHUB_SHA --latest
+            gh release create $tag FortuneBrowser-Windows-x64.zip --title 'Fortune Browser 0.9.9' --notes 'Portable Windows x64 build for Fortune Browser 0.9.9.' --target $env:GITHUB_SHA --latest
           }
           if ($LASTEXITCODE -ne 0) { throw 'No se pudo publicar el ZIP en GitHub Releases.' }
