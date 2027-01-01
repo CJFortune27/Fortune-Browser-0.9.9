@@ -688,7 +688,42 @@ impl BrowserData {
             "url": record.url,
             "visits": record.visits,
         })).collect::<Vec<_>>();
-        if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = fs::write(path, bytes); }
+        let Ok(bytes) = serde_json::to_vec_pretty(&value) else { return; };
+        let temporary = path.with_extension("json.tmp");
+        if fs::write(&temporary, bytes).is_err() {
+            return;
+        }
+
+        // El rename evita dejar un JSON parcialmente escrito si el proceso se
+        // interrumpe durante el guardado. En Windows puede fallar al reemplazar
+        // un destino existente, por lo que se conserva una copia recuperable.
+        if fs::rename(&temporary, path).is_ok() {
+            return;
+        }
+
+        let backup = path.with_extension("json.replace.bak");
+        let had_original = path.is_file();
+        let _ = fs::remove_file(&backup);
+        if had_original {
+            if fs::copy(path, &backup).is_err() {
+                let _ = fs::remove_file(&temporary);
+                return;
+            }
+            if fs::remove_file(path).is_err() {
+                let _ = fs::remove_file(&temporary);
+                let _ = fs::remove_file(&backup);
+                return;
+            }
+        }
+
+        if fs::rename(&temporary, path).is_ok() {
+            let _ = fs::remove_file(&backup);
+        } else {
+            if had_original {
+                let _ = fs::copy(&backup, path);
+            }
+            let _ = fs::remove_file(&temporary);
+        }
     }
 
     fn visit(&mut self, url: &str, title: &str) {
