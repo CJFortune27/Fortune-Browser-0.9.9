@@ -30,7 +30,7 @@ test('los scripts de ui.html y theme.js tienen sintaxis válida',()=>{
 });
 test('los temas de Rust y JavaScript coinciden',async()=>{
   await import('../../src/theme.js').catch(()=>new Function(read('../../src/theme.js'))());
-  const rust=JSON.parse(read('../../src/main.rs').match(/const THEMES: \[&str; \d+\] = (\[.*?\]);/)[1]);
+  const rust=JSON.parse(read('../../src/profiles.rs').match(/(?:pub\(super\) )?const THEMES: \[&str; \d+\] = (\[.*?\]);/)[1]);
   assert.deepEqual(rust.sort(),Object.keys(globalThis.FortuneTheme.themes).sort());
 });
 test('cualquier color elegido conserva el contraste',async()=>{
