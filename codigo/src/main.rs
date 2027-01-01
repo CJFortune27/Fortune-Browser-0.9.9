@@ -59,6 +59,31 @@ fn windows_downloads_directory(fallback:&Path)->PathBuf {
     #[cfg(not(target_os="windows"))] if let Some(home)=std::env::var_os("HOME").map(PathBuf::from){return home.join("Downloads");}
     fallback.join("Downloads")
 }
+
+fn load_window_state(data_dir: &Path) -> Option<(f64,f64,f64,f64,bool)> {
+    let raw=fs::read_to_string(data_dir.join("window-state.json")).ok()?;
+    let value=serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let x=value.get("x")?.as_f64()?;
+    let y=value.get("y")?.as_f64()?;
+    let width=value.get("width")?.as_f64()?.clamp(720.0,3840.0);
+    let height=value.get("height")?.as_f64()?.clamp(480.0,2160.0);
+    let maximized=value.get("maximized").and_then(|v|v.as_bool()).unwrap_or(false);
+    Some((x,y,width,height,maximized))
+}
+
+fn save_window_state(window: &tao::window::Window, data_dir: &Path) {
+    let scale=window.scale_factor();
+    let Some(position)=window.outer_position().ok() else { return; };
+    let position: LogicalPosition<f64>=position.to_logical(scale);
+    let size: LogicalSize<f64>=window.inner_size().to_logical(scale);
+    let value=serde_json::json!({
+        "x":position.x,"y":position.y,
+        "width":size.width.max(720.0),"height":size.height.max(480.0),
+        "maximized":window.is_maximized()
+    });
+    if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=atomic_write(&data_dir.join("window-state.json"),&bytes);}
+}
+
 fn load_session(dir:&Path)->(Vec<(String,String)>,usize){
     let Ok(raw)=fs::read_to_string(dir.join("session.json"))else{return(Vec::new(),0)};
     let Ok(v)=serde_json::from_str::<serde_json::Value>(&raw)else{return(Vec::new(),0)};
@@ -1450,11 +1475,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let browser_data = Rc::new(RefCell::new(BrowserData::load(&data_dir)));
     let events = EventLoopBuilder::<Msg>::with_user_event().build();
     let window_icon = load_window_icon(&data_dir);
-    let window = WindowBuilder::new()
+    let saved_window=load_window_state(&data_dir);
+    let (window_width,window_height)=saved_window.map(|v|(v.2,v.3)).unwrap_or((1100.0,720.0));
+    let mut window_builder=WindowBuilder::new()
         .with_title("Fortune Browser")
-        .with_inner_size(LogicalSize::new(1100.0, 720.0))
-        .with_window_icon(window_icon)
-        .build(&events)?;
+        .with_inner_size(LogicalSize::new(window_width,window_height))
+        .with_min_inner_size(LogicalSize::new(720.0,480.0))
+        .with_window_icon(window_icon);
+    if let Some((x,y,_,_,_))=saved_window { window_builder=window_builder.with_position(LogicalPosition::new(x,y)); }
+    let window=window_builder.build(&events)?;
+    if saved_window.is_some_and(|state|state.4) { window.set_maximized(true); }
     win::style_native_window(&window);
     #[cfg(target_os = "windows")]
     window.set_taskbar_icon(load_window_icon(&data_dir));
@@ -1732,6 +1762,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if preferences.borrow().restore_session { save_session(&data_dir,&tabs,current); }
                 else { let _=fs::remove_file(data_dir.join("session.json")); }
+                save_window_state(&window,&data_dir);
                 windows.clear();*control_flow=ControlFlow::Exit;return;
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
