@@ -845,7 +845,7 @@ function importBookmarksHtml(input){
   const reader=new FileReader();
   reader.onload=()=>{try{
     const parsed=new DOMParser().parseFromString(String(reader.result||''),'text/html');
-    const items=[...parsed.querySelectorAll('a[href]')].map(a=>({url:a.getAttribute('href'),title:(a.textContent||'').trim()})).filter(x=>/^https?:\/\//i.test(x.url||'')).slice(0,500);
+    const items=[...parsed.querySelectorAll('a[href]')].map(a=>({url:(a.getAttribute('href')||'').trim().slice(0,2048),title:(a.textContent||'').trim().slice(0,160)})).filter(x=>/^https?:\/\//i.test(x.url||'')).slice(0,500);
     if(!items.length){alert('No se encontraron marcadores HTTP o HTTPS.');return;}
     s('bookmark-import',JSON.stringify(items));
   }catch(_){alert('No se pudo leer el archivo HTML.');}};

@@ -2477,6 +2477,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok(mut shield) = state.try_borrow_mut() {
                                     shield.remove_page(id);
                                 }
+                                cosmetic_probe_at.remove(&id);
+                                committed_urls.remove(&id);
                                 let removed_tab = tabs.remove(index);
                                 closed_tabs.push((removed_tab.url.clone(),removed_tab.title.clone()));
                                 if closed_tabs.len()>32{closed_tabs.remove(0);}
@@ -2776,7 +2778,7 @@ mod stabilization_tests {
     use super::*;
 
     fn record(title: &str, url: &str, visits: u32) -> PageRecord {
-        PageRecord { title: title.into(), url: url.into(), visits }
+        PageRecord { title: title.into(), url: url.into(), visits, last_visited: 0 }
     }
 
     fn tab(id: u32) -> Tab {
