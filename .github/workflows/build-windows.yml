@@ -150,6 +150,53 @@ jobs:
           if (-not (Test-Path $setup)) { throw 'No se generó el instalador esperado.' }
           if ((Get-Item $setup).Length -lt 1MB) { throw 'El instalador parece incompleto.' }
 
+      - name: Smoke-test per-user install, upgrade and data preservation
+        shell: pwsh
+        run: |
+          $setup = Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe'
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs/Fortune Browser'
+          $profileDir = Join-Path $env:LOCALAPPDATA 'Fortune'
+          $marker = Join-Path $profileDir 'installer-data-preservation-probe.txt'
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+
+          if (Test-Path $marker) { throw "El marcador de prueba ya existe: $marker" }
+          New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+          Set-Content -Path $marker -Value 'Fortune user data must survive install, upgrade and uninstall.'
+
+          try {
+            & $setup @arguments
+            if ($LASTEXITCODE -ne 0) { throw "Falló la primera instalación: $LASTEXITCODE" }
+
+            $required = @(
+              'FortuneBrowser.exe',
+              'WebView2Loader.dll',
+              'extensions/proton/manifest.json',
+              'wa/wa.js',
+              'lists/easylist.txt'
+            )
+            foreach ($relative in $required) {
+              $installedPath = Join-Path $appDir $relative
+              if (-not (Test-Path $installedPath)) { throw "Falta un archivo instalado: $installedPath" }
+            }
+            if (-not (Test-Path $marker)) { throw 'La instalación inicial modificó los datos de usuario.' }
+
+            & $setup @arguments
+            if ($LASTEXITCODE -ne 0) { throw "Falló la actualización sobre la instalación existente: $LASTEXITCODE" }
+            if (-not (Test-Path $marker)) { throw 'La actualización eliminó los datos de usuario.' }
+
+            $uninstaller = Get-ChildItem -Path $appDir -Filter 'unins*.exe' -File | Select-Object -First 1
+            if (-not $uninstaller) { throw 'No se encontró el desinstalador de Inno Setup.' }
+            $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList $arguments -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "Falló la desinstalación: $($uninstall.ExitCode)" }
+            if (Test-Path $appDir) { throw 'La carpeta del programa continuó presente tras desinstalar.' }
+            if (-not (Test-Path $marker)) { throw 'La desinstalación eliminó datos de usuario que debía conservar.' }
+
+            Write-Host 'Instalación, actualización y desinstalación verificadas; los datos de usuario sobrevivieron.'
+          }
+          finally {
+            if (Test-Path $marker) { Remove-Item $marker -Force }
+          }
+
       - name: Optional Authenticode signing
         shell: pwsh
         env:
