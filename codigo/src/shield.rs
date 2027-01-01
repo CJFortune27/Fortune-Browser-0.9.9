@@ -355,10 +355,10 @@ impl Shield {
         let resources=self.engine.url_cosmetic_resources(page_url);
         if resources.generichide{return None}
         let mut selectors=self.engine.hidden_class_id_selectors(classes,ids,&resources.exceptions);
-        selectors.sort_unstable();selectors.dedup();
+        selectors.sort_unstable();selectors.dedup();selectors.truncate(300);
         if selectors.is_empty(){return None}
         let json=serde_json::to_string(&selectors).ok()?;
-        Some(format!("(()=>{{const s={json};let e=document.getElementById('fortune-cosmetic-dynamic');if(!e){{e=document.createElement('style');e.id='fortune-cosmetic-dynamic';(document.head||document.documentElement).appendChild(e);}}e.textContent+='\\n'+s.map(v=>v+'{{display:none!important}}').join('\\n');}})();"))
+        Some(format!("(()=>{{const incoming={json};let applied=window.__fortuneAppliedCosmetic;if(!applied){{applied=window.__fortuneAppliedCosmetic=new Set();}}const fresh=incoming.filter(v=>!applied.has(v));if(!fresh.length)return;for(const v of fresh){{if(applied.size>=3000)break;applied.add(v);}}let e=document.getElementById('fortune-cosmetic-dynamic');if(!e){{e=document.createElement('style');e.id='fortune-cosmetic-dynamic';(document.head||document.documentElement).appendChild(e);}}e.textContent+='\\n'+fresh.map(v=>v+'{{display:none!important}}').join('\\n');}})();"))
     }
 }
 

@@ -1667,6 +1667,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     tabs[current].view=Some(make_tab(&window,active_id,&active_url,body)?);
     let mut detached_download_tabs:Vec<(u32,WebView)>=Vec::new();
     let mut closed_tabs:Vec<(String,String)>=Vec::new();
+    let mut cosmetic_probe_at: HashMap<u32, Instant> = HashMap::new();
     let mut panel = {
         let prefs = preferences.borrow();
         if prefs.profile_name.is_empty() && !prefs.profile_prompt_dismissed { "profile".to_string() } else { String::new() }
@@ -1844,6 +1845,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if tabs.get(current).is_some_and(|tab|tab.id==id){let _=bar.evaluate_script("window.showProcessFailure?.()");}
                 }
                 Msg::CosmeticProbe(id,payload) => {
+                    let now=Instant::now();
+                    let allowed=cosmetic_probe_at.get(&id).is_none_or(|last|now.duration_since(*last)>=Duration::from_millis(100));
+                    if !allowed { return; }
+                    cosmetic_probe_at.insert(id,now);
                     if let Some(tab)=tabs.iter().find(|tab|tab.id==id) {
                         if let (Some(view),Ok(shield))=(tab.view.as_ref(),state.try_borrow()) {
                             if let Some(script)=shield.dynamic_cosmetic_script(&tab.url,&payload){let _=view.evaluate_script(&script);}
