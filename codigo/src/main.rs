@@ -874,7 +874,7 @@ impl DownloadStore {
             entry.can_resume = can_resume || status == "Pausada";
             if status == "Completada" && total > 0 { entry.received_bytes = total; }
             if status == "En curso" { entry.can_resume = false; }
-            if status != "Pausada" && !entry.can_resume { self.operations.remove(&id); }
+            if !should_retain_download_operation(status, entry.can_resume) { self.operations.remove(&id); }
         }
         self.trim_finished();
         self.save();
@@ -1068,6 +1068,10 @@ fn attach_download_progress(
         let mut token = 0i64;
         view4.add_DownloadStarting(&starting, &mut token)
     }
+}
+
+fn should_retain_download_operation(status: &str, can_resume: bool) -> bool {
+    status == "En curso" || status == "Pausada" || can_resume
 }
 
 fn download_status_from_webview_state(
@@ -2449,6 +2453,16 @@ mod stabilization_tests {
         assert_eq!(store.entries.front().unwrap().status, "En curso");
         assert!(!store.entries.front().unwrap().can_resume);
         let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
+    fn active_paused_and_resumable_downloads_keep_their_operations() {
+        assert!(should_retain_download_operation("En curso", false));
+        assert!(should_retain_download_operation("Pausada", false));
+        assert!(should_retain_download_operation("Interrumpida", true));
+        assert!(!should_retain_download_operation("Completada", false));
+        assert!(!should_retain_download_operation("Cancelada", false));
+        assert!(!should_retain_download_operation("Interrumpida", false));
     }
 
     #[test]
