@@ -13,7 +13,7 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
 use windows_core::{Interface, PCWSTR, PWSTR};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
@@ -502,6 +502,7 @@ enum Msg {
     ProtonLostFocus,
     Ui(String),
     Url(u32, String),
+    SourceUrl(u32, String),
     Title(u32, String),
     Loaded(u32, String),
     Open(String),
@@ -661,16 +662,25 @@ struct BrowserData {
 impl BrowserData {
     fn load(data_dir: &Path) -> Self {
         fn read_records(path: &Path, limit: usize) -> VecDeque<PageRecord> {
-            let Ok(raw) = fs::read_to_string(path) else { return VecDeque::new(); };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { return VecDeque::new(); };
-            value.as_array().into_iter().flatten().filter_map(|item| {
-                Some(PageRecord {
-                    title: item.get("title")?.as_str()?.to_string(),
-                    url: item.get("url")?.as_str()?.to_string(),
-                    visits: item.get("visits").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
-                })
-            }).filter(|item| item.url.starts_with("http://") || item.url.starts_with("https://"))
-              .take(limit).collect()
+            let parse_records = |candidate: &Path| -> Option<VecDeque<PageRecord>> {
+                let raw = fs::read_to_string(candidate).ok()?;
+                let value = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+                let records = value.as_array()?;
+                Some(records.iter().filter_map(|item| {
+                    Some(PageRecord {
+                        title: item.get("title")?.as_str()?.to_string(),
+                        url: item.get("url")?.as_str()?.to_string(),
+                        visits: item.get("visits").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+                    })
+                }).filter(|item| item.url.starts_with("http://") || item.url.starts_with("https://"))
+                  .take(limit).collect())
+            };
+
+            // Recupera respaldos que una versión anterior pudo dejar al fallar
+            // durante el reemplazo. Los guardados nuevos ya no generan .bak.
+            parse_records(path)
+                .or_else(|| parse_records(&path.with_extension("json.replace.bak")))
+                .unwrap_or_default()
         }
         let bookmarks_path = data_dir.join("bookmarks.json");
         let history_path = data_dir.join("history.json");
@@ -688,7 +698,17 @@ impl BrowserData {
             "url": record.url,
             "visits": record.visits,
         })).collect::<Vec<_>>();
-        if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = fs::write(path, bytes); }
+        let Ok(bytes) = serde_json::to_vec_pretty(&value) else { return; };
+        let temporary = path.with_extension("json.tmp");
+        if fs::write(&temporary, bytes).is_err() {
+            return;
+        }
+
+        // El temporal está junto al destino: rename sustituye el archivo
+        // existente sin borrarlo antes ni necesitar un respaldo manual.
+        if fs::rename(&temporary, path).is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
     }
 
     fn visit(&mut self, url: &str, title: &str) {
@@ -1044,15 +1064,65 @@ fn search_url(search: &str, query: &str) -> String {
     format!("{template}{encoded}")
 }
 
+// WebView2 expone SourceChanged para cambios de Source y HistoryChanged
+// para cambios del historial, incluidos los provocados por la History API.
+// No se habilita ningún puente de mensajes desde la página hacia comandos nativos.
+fn attach_source_tracking(view: &WebView, tab_id: u32, proxy: tao::event_loop::EventLoopProxy<Msg>) {
+    let core = view.webview();
+    unsafe {
+        if let Ok(versioned) = core.cast::<ICoreWebView2_6>() {
+            let source_proxy = proxy.clone();
+            let source_handler = SourceChangedEventHandler::create(Box::new(move |sender, _args| {
+                if let Some(sender) = sender {
+                    let mut source = PWSTR::null();
+                    sender.Source(&mut source)?;
+                    let url = unsafe { webview2_com::take_pwstr(source) };
+                    if !url.is_empty() && url != "about:blank" {
+                        let _ = source_proxy.send_event(Msg::SourceUrl(tab_id, url));
+                    }
+                }
+                Ok(())
+            }));
+            let mut token = 0;
+            let _ = versioned.add_SourceChanged(&source_handler, &mut token);
+
+            let history_proxy = proxy;
+            let history_handler = HistoryChangedEventHandler::create(Box::new(move |sender, _args| {
+                if let Some(sender) = sender {
+                    let mut source = PWSTR::null();
+                    sender.Source(&mut source)?;
+                    let url = unsafe { webview2_com::take_pwstr(source) };
+                    if !url.is_empty() && url != "about:blank" {
+                        let _ = history_proxy.send_event(Msg::SourceUrl(tab_id, url));
+                    }
+                }
+                Ok(())
+            }));
+            let mut history_token = 0;
+            let _ = versioned.add_HistoryChanged(&history_handler, &mut history_token);
+        }
+    }
+}
+
+fn is_localhost_address(value: &str) -> bool {
+    // Comprueba la autoridad completa, no solo el texto anterior a un puerto:
+    // localhost/ruta y 127.0.0.1/ruta también deben ser direcciones locales.
+    let authority = value.split(['/', '?', '#']).next().unwrap_or(value);
+    authority == "localhost"
+        || authority.starts_with("localhost:")
+        || authority == "127.0.0.1"
+        || authority.starts_with("127.0.0.1:")
+}
+
 fn to_url(input: &str, prefs: &Preferences) -> String {
     let value = input.trim();
     if value.starts_with("http://") || value.starts_with("https://") {
         value.to_string()
     } else if value.starts_with("about:") {
         value.to_string()
-    } else if !value.chars().any(char::is_whitespace)
-        && (value == "localhost" || value.contains('.') || value.starts_with("127.0.0.1"))
-    {
+    } else if is_localhost_address(value) {
+        format!("http://{value}")
+    } else if !value.chars().any(char::is_whitespace) && value.contains('.') {
         format!("https://{value}")
     } else {
         search_url(&prefs.search, value)
@@ -1336,6 +1406,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
         win::attach(&page, id, p_open)?;
+        attach_source_tracking(&page, id, proxy.clone());
         let progress_proxy = proxy.clone();
         let progress_changed: Rc<dyn Fn()> = Rc::new(move || {
             let _ = progress_proxy.send_event(Msg::DownloadsChanged);
@@ -1453,6 +1524,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     loading.insert(id);
                     if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
                         tab.url = url;
+                    }
+                }
+                Msg::SourceUrl(id, url) => {
+                    if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
+                        if tab.url != url {
+                            tab.url = url.clone();
+                            if let Ok(mut data) = browser_data.try_borrow_mut() {
+                                data.visit(&url, &tab.title);
+                            }
+                        }
                     }
                 }
                 Msg::Title(id, title) => {
@@ -2092,6 +2173,57 @@ mod stabilization_tests {
 
     fn tab(id: u32) -> Tab {
         Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), view: None, used: id as u64 }
+    }
+
+    #[test]
+    fn localhost_addresses_and_paths_use_http_instead_of_search_or_https() {
+        let prefs = Preferences::default();
+        assert_eq!(to_url("localhost", &prefs), "http://localhost");
+        assert_eq!(to_url("localhost:3000", &prefs), "http://localhost:3000");
+        assert_eq!(to_url("localhost/ruta", &prefs), "http://localhost/ruta");
+        assert_eq!(to_url("localhost:3000/ruta", &prefs), "http://localhost:3000/ruta");
+        assert_eq!(to_url("127.0.0.1", &prefs), "http://127.0.0.1");
+        assert_eq!(to_url("127.0.0.1:8080", &prefs), "http://127.0.0.1:8080");
+        assert_eq!(to_url("127.0.0.1/ruta", &prefs), "http://127.0.0.1/ruta");
+        assert_eq!(to_url("127.0.0.1:8080/ruta", &prefs), "http://127.0.0.1:8080/ruta");
+        assert_eq!(to_url("localhost.example/ruta", &prefs), "https://localhost.example/ruta");
+    }
+
+    #[test]
+    fn history_and_bookmarks_replace_existing_files_without_manual_backup() {
+        let dir = temporary_profile_dir("browser-data-save");
+        let path = dir.join("history.json");
+        fs::write(&path, b"[{invalid old data}]").unwrap();
+
+        let records = VecDeque::from([record("Fortune", "https://example.com/", 2)]);
+        BrowserData::save_records(&path, &records);
+
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved[0]["title"], "Fortune");
+        assert!(!dir.join("history.json.tmp").exists());
+        assert!(!dir.join("history.json.replace.bak").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_load_recovers_a_legacy_replace_backup_when_primary_is_invalid() {
+        let dir = temporary_profile_dir("browser-data-backup-recovery");
+        fs::write(dir.join("history.json"), b"{invalid json").unwrap();
+        let backup = serde_json::json!([{
+            "title": "Recuperado",
+            "url": "https://example.com/legacy",
+            "visits": 3
+        }]);
+        fs::write(
+            dir.join("history.json.replace.bak"),
+            serde_json::to_vec(&backup).unwrap(),
+        ).unwrap();
+
+        let data = BrowserData::load(&dir);
+        assert_eq!(data.history.len(), 1);
+        assert_eq!(data.history[0].title, "Recuperado");
+        assert_eq!(data.history[0].visits, 3);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

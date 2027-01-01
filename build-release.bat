@@ -37,6 +37,7 @@ popd
 echo [6/7] Formateando y compilando Fortune Browser...
 pushd "%~dp0codigo"
 cargo fmt --all || goto rust_error
+cargo clippy --all-targets --locked || goto rust_error
 cargo test --locked || goto rust_error
 cargo build --release --locked || goto rust_error
 copy /Y "target\release\fortune-browser.exe" "%~dp0FortuneBrowser.exe" >nul || goto rust_error
@@ -53,6 +54,8 @@ if not exist "%~dp0dist\FortuneBrowser-win64\extensions\proton\manifest.json" go
 xcopy "%~dp0wa" "%~dp0dist\FortuneBrowser-win64\wa\\" /E /I /Y >nul || goto package_error
 xcopy "%~dp0lists" "%~dp0dist\FortuneBrowser-win64\lists\\" /E /I /Y >nul || goto package_error
 copy /Y "%~dp0LEEME.txt" "%~dp0dist\FortuneBrowser-win64\LEEME.txt" >nul || goto package_error
+copy /Y "%~dp0THIRD-PARTY-NOTICES.txt" "%~dp0dist\FortuneBrowser-win64\THIRD-PARTY-NOTICES.txt" >nul || goto package_error
+xcopy "%~dp0LICENSES" "%~dp0dist\FortuneBrowser-win64\LICENSES\\" /E /I /Y >nul || goto package_error
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%~dp0dist\FortuneBrowser-win64\*' -DestinationPath '%~dp0dist\FortuneBrowser-Windows-x64.zip' -Force" || goto package_error
 
 echo.
