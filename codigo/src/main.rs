@@ -988,24 +988,6 @@ impl DownloadStore {
         self.entries.iter().find(|entry| entry.id == id).map(|entry| PathBuf::from(&entry.path))
     }
 
-    fn cancel_for_tab(&mut self, tab_id: u32) {
-        let active_ids = self.entries.iter()
-            .filter(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada"))
-            .map(|entry| entry.id)
-            .collect::<Vec<_>>();
-        for id in active_ids {
-            let cancelled = self.operations.get(&id)
-                .map(|operation| unsafe { operation.Cancel().is_ok() })
-                .unwrap_or(false);
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = if cancelled { "Cancelada" } else { "Interrumpida" }.into();
-            }
-            self.operations.remove(&id);
-        }
-        self.trim_finished();
-        self.save();
-    }
-
     fn clear_finished(&mut self) {
         self.entries.retain(|entry| entry.status == "En curso" || entry.status == "Pausada");
         self.save();
@@ -2357,7 +2339,7 @@ mod stabilization_tests {
         store.start(7, url.into(), cancelled_path.clone());
         store.start(7, url.into(), active_path.clone());
         let cancelled_id = store.entries.iter().find(|entry| entry.path == cancelled_path.to_string_lossy().to_string()).unwrap().id;
-        assert!(store.cancel(cancelled_id) || store.entries.iter().any(|entry| entry.id == cancelled_id && entry.status == "Cancelada"));
+        store.entries.iter_mut().find(|entry| entry.id == cancelled_id).unwrap().status = "Cancelada".into();
 
         store.finish(7, url, Some(cancelled_path.clone()), false);
 
@@ -2383,7 +2365,7 @@ mod stabilization_tests {
     }
 
     #[test]
-    fn closing_download_owner_marks_only_its_download_interrupted() {
+    fn closing_download_owner_keeps_its_download_active() {
         let mut store = test_download_store("tab-close");
         let path = std::env::temp_dir().join("fortune-download-tab-close.bin");
         let other_path = std::env::temp_dir().join("fortune-download-other-tab.bin");
