@@ -157,6 +157,10 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     .clear-data-grid{display:grid;grid-template-columns:1fr;gap:8px;margin:10px 0}
     .clear-data-grid label{display:flex;align-items:center;gap:8px;color:var(--text);font-size:11px}
     .clear-data-options button{margin-top:4px}
+
+    .entry-search{flex:1 1 190px;min-width:140px;max-width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--text);font:inherit;font-size:12px}
+    .entry-day{padding:8px 2px 5px;color:var(--muted);font-size:11px;font-weight:700;text-transform:capitalize;border-bottom:1px solid var(--line);margin:3px 0 5px}
+    .entry-row[hidden],.entry-day[hidden]{display:none}
 </style>
 </head>
 <body data-theme="wine">
@@ -340,6 +344,12 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
         <div><div class="panel-title">Marcadores</div><div class="subtle">Tus páginas guardadas</div></div>
         <button class="close-panel" onclick="s('panel')" title="Cerrar">×</button>
       </div>
+      <div class="panel-actions">
+        <input id="bookmarkSearch" class="entry-search" type="search" placeholder="Buscar marcadores..." oninput="filterEntries('bookmarkList',this.value)">
+        <button class="secondary" onclick="exportBookmarksHtml()">Exportar HTML</button>
+        <button class="secondary" onclick="document.getElementById('bookmarkImport').click()">Importar HTML</button>
+        <input id="bookmarkImport" type="file" accept=".html,.htm,text/html" hidden onchange="importBookmarksHtml(this)">
+      </div>
       <div id="bookmarkList" class="entry-list"><div class="empty-state">Todavía no has guardado marcadores.</div></div>
     </section>
     <section id="historyPanel" class="panel hidden">
@@ -347,7 +357,10 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
         <div><div class="panel-title">Historial</div><div class="subtle">Páginas visitadas recientemente</div></div>
         <button class="close-panel" onclick="s('panel')" title="Cerrar">×</button>
       </div>
-      <div class="panel-actions"><button class="secondary" onclick="s('history-clear')">Borrar historial</button></div>
+      <div class="panel-actions">
+        <input id="historySearch" class="entry-search" type="search" placeholder="Buscar en el historial..." oninput="filterEntries('historyList',this.value)">
+        <button class="secondary" onclick="s('history-clear')">Borrar historial</button>
+      </div>
       <div id="historyList" class="entry-list"><div class="empty-state">Todavía no hay páginas en el historial.</div></div>
     </section>
   </div>
@@ -792,17 +805,51 @@ function renderActivity(entries){
 function renderSimpleEntries(targetId,entries,kind){
   const box=document.getElementById(targetId);box.replaceChildren();
   if(!entries||entries.length===0){const empty=document.createElement('div');empty.className='empty-state';empty.textContent=kind==='bookmarks'?'Todavía no has guardado marcadores.':'Todavía no hay páginas en el historial.';box.appendChild(empty);return}
+  let currentDay='';
   entries.forEach((entry,index)=>{
-    const row=document.createElement('div');row.className='entry-row';
+    if(kind==='history'){
+      const timestamp=Number(entry.lastVisited);
+      const date=Number.isFinite(timestamp)&&timestamp>0?new Date(timestamp*1000):null;
+      const day=date?date.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'Fecha no disponible';
+      if(day!==currentDay){currentDay=day;const header=document.createElement('div');header.className='entry-day';header.dataset.day=day;header.textContent=day;box.appendChild(header);}
+    }
+    const row=document.createElement('div');row.className='entry-row';row.dataset.url=entry.url||'';row.dataset.title=entry.title||'';row.dataset.search=((entry.title||'')+' '+(entry.url||'')).toLowerCase();
     const main=document.createElement('div');main.className='entry-main';
     const name=document.createElement('div');name.className='entry-name';name.textContent=entry.title||entry.url||'Página';
     const meta=document.createElement('div');meta.className='entry-meta';meta.textContent=entry.url||'';meta.title=entry.url||'';
     main.append(name,meta);row.appendChild(main);
     const actions=document.createElement('div');actions.className='entry-actions';
     actions.appendChild(makeButton('Abrir',()=>s(kind==='bookmarks'?'bookmark-open':'history-open',String(index)),'secondary'));
-    if(kind==='bookmarks')actions.appendChild(makeButton('×',()=>s('bookmark-remove',String(index)),'secondary'));
+    if(kind==='bookmarks'){
+      actions.appendChild(makeButton('Editar',()=>{const title=prompt('Nombre del marcador:',entry.title||'');if(title!==null)s('bookmark-edit',JSON.stringify({index,title}));},'secondary'));
+      actions.appendChild(makeButton('×',()=>s('bookmark-remove',String(index)),'secondary'));
+    }else actions.appendChild(makeButton('×',()=>s('history-remove',String(index)),'secondary'));
     row.appendChild(actions);box.appendChild(row);
   });
+}
+function filterEntries(targetId,query){
+  const box=document.getElementById(targetId);if(!box)return;const term=String(query||'').trim().toLowerCase();
+  box.querySelectorAll('.entry-row').forEach(row=>{row.hidden=!!term&&!row.dataset.search.includes(term);});
+  box.querySelectorAll('.entry-day').forEach(header=>{let node=header.nextElementSibling,visible=false;while(node&&!node.classList.contains('entry-day')){if(node.classList.contains('entry-row')&&!node.hidden)visible=true;node=node.nextElementSibling;}header.hidden=!visible;});
+}
+function escapeBookmarkHtml(value){return String(value||'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));}
+function exportBookmarksHtml(){
+  const rows=[...document.querySelectorAll('#bookmarkList .entry-row')];
+  const links=rows.map(row=>'<DT><A HREF="'+escapeBookmarkHtml(row.dataset.url)+'">'+escapeBookmarkHtml(row.dataset.title||row.dataset.url)+'</A></DT>').join('\n');
+  const html='<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Fortune Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n'+links+'\n</DL><p>';
+  const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='Fortune-Bookmarks.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function importBookmarksHtml(input){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  if(file.size>2*1024*1024){alert('El archivo supera el límite de 2 MB.');return;}
+  const reader=new FileReader();
+  reader.onload=()=>{try{
+    const parsed=new DOMParser().parseFromString(String(reader.result||''),'text/html');
+    const items=[...parsed.querySelectorAll('a[href]')].map(a=>({url:a.getAttribute('href'),title:(a.textContent||'').trim()})).filter(x=>/^https?:\/\//i.test(x.url||'')).slice(0,500);
+    if(!items.length){alert('No se encontraron marcadores HTTP o HTTPS.');return;}
+    s('bookmark-import',JSON.stringify(items));
+  }catch(_){alert('No se pudo leer el archivo HTML.');}};
+  reader.readAsText(file);
 }
 function formatBytes(bytes){if(!Number.isFinite(bytes)||bytes<=0)return '0 B';const units=['B','KB','MB','GB','TB'];let value=bytes,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++}return value.toFixed(index===0?0:1)+' '+units[index]}
 const downloadSamples=new Map();

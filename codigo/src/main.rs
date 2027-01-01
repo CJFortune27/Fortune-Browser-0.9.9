@@ -658,6 +658,7 @@ struct PageRecord {
     title: String,
     url: String,
     visits: u32,
+    last_visited: u64,
 }
 
 #[derive(Clone)]
@@ -767,6 +768,7 @@ impl BrowserData {
                         title: item.get("title")?.as_str()?.to_string(),
                         url: item.get("url")?.as_str()?.to_string(),
                         visits: item.get("visits").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+                        last_visited: item.get("last_visited").and_then(|v|v.as_u64()).unwrap_or(0),
                     })
                 }).filter(|item| item.url.starts_with("http://") || item.url.starts_with("https://"))
                   .take(limit).collect())
@@ -793,6 +795,7 @@ impl BrowserData {
             "title": record.title,
             "url": record.url,
             "visits": record.visits,
+            "last_visited": record.last_visited,
         })).collect::<Vec<_>>();
         let Ok(bytes) = serde_json::to_vec_pretty(&value) else { return; };
         let _ = atomic_write(path, &bytes);
@@ -808,6 +811,7 @@ impl BrowserData {
             visits,
             title: if title.trim().is_empty() { url.to_string() } else { title.to_string() },
             url: url.to_string(),
+            last_visited: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
         });
         self.history.truncate(250);
         Self::save_records(&self.history_path, &self.history);
@@ -822,6 +826,7 @@ impl BrowserData {
             visits: 1,
             title: if title.trim().is_empty() { url.to_string() } else { title.to_string() },
             url: url.to_string(),
+            last_visited: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
         });
         self.bookmarks.truncate(500);
         Self::save_records(&self.bookmarks_path, &self.bookmarks);
@@ -832,6 +837,33 @@ impl BrowserData {
             self.bookmarks.remove(index);
             Self::save_records(&self.bookmarks_path, &self.bookmarks);
         }
+    }
+
+    fn update_bookmark(&mut self,index:usize,title:&str) {
+        let title=title.trim().chars().take(160).collect::<String>();
+        if title.is_empty(){return}
+        if let Some(record)=self.bookmarks.get_mut(index){record.title=title;Self::save_records(&self.bookmarks_path,&self.bookmarks);}
+    }
+
+    fn remove_history(&mut self,index:usize) {
+        if index<self.history.len(){self.history.remove(index);Self::save_records(&self.history_path,&self.history);}
+    }
+
+    fn import_bookmarks(&mut self,items:&[serde_json::Value])->usize {
+        let mut imported=0usize;
+        for item in items.iter().take(500) {
+            let Some(url)=item.get("url").and_then(|v|v.as_str()) else{continue};
+            let Ok(parsed)=Url::parse(url) else{continue};
+            if !matches!(parsed.scheme(),"http"|"https"){continue}
+            let title=item.get("title").and_then(|v|v.as_str()).unwrap_or(url).trim().chars().take(160).collect::<String>();
+            let title=if title.is_empty(){url.to_string()}else{title};
+            if let Some(position)=self.bookmarks.iter().position(|record|record.url==url){self.bookmarks.remove(position);}
+            self.bookmarks.push_front(PageRecord{title,url:url.to_string(),visits:1,last_visited:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()});
+            imported+=1;
+        }
+        self.bookmarks.truncate(500);
+        if imported>0{Self::save_records(&self.bookmarks_path,&self.bookmarks);}
+        imported
     }
 
     fn clear_history(&mut self) {
@@ -855,6 +887,7 @@ impl BrowserData {
         records.iter().map(|record| serde_json::json!({
             "title": record.title,
             "url": record.url,
+            "lastVisited": record.last_visited,
         })).collect()
     }
 }
@@ -2278,6 +2311,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "bookmark-remove" => {
                             if let Ok(index) = argument.parse::<usize>() {
                                 if let Ok(mut data) = browser_data.try_borrow_mut() { data.remove_bookmark(index); }
+                            }
+                        }
+                        "bookmark-edit" => {
+                            if let Ok(value)=serde_json::from_str::<serde_json::Value>(argument) {
+                                if let (Some(index),Some(title))=(value.get("index").and_then(|v|v.as_u64()),value.get("title").and_then(|v|v.as_str())) {
+                                    if let Ok(mut data)=browser_data.try_borrow_mut(){data.update_bookmark(index as usize,title);}
+                                }
+                            }
+                        }
+                        "history-remove" => {
+                            if let Ok(index)=argument.parse::<usize>() { if let Ok(mut data)=browser_data.try_borrow_mut(){data.remove_history(index);} }
+                        }
+                        "bookmark-import" => {
+                            if argument.len()<=400_000 {
+                                if let Ok(items)=serde_json::from_str::<Vec<serde_json::Value>>(argument) {
+                                    let imported=browser_data.try_borrow_mut().map(|mut data|data.import_bookmarks(&items)).unwrap_or(0);
+                                    let script=format!("window.showToast?.('Se importaron {} marcadores','success')",imported);
+                                    let _=bar.evaluate_script(&script);
+                                }
                             }
                         }
                         "bookmark-open" | "history-open" => {
