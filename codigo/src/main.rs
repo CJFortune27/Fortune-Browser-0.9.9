@@ -13,7 +13,7 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use webview2_com::{AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
 use windows_core::{Interface, PCWSTR, PWSTR, BOOL};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
@@ -499,7 +499,7 @@ enum Msg {
     PopupClose(u32),
     DialogDone(bool, String),
     Wa(String),
-    ProtonLostFocus,
+    ProtonDismiss,
     DownloadsPopupDismiss,
     DownloadsPopupReady,
     Ui(String),
@@ -1458,6 +1458,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let downloads_popup_proxy = proxy.clone();
     let downloads_popup_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let page_downloads_popup_active = downloads_popup_active.clone();
+    let proton_popup_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let page_proton_popup_active = proton_popup_active.clone();
     let shared_state = state.clone();
     let shared_downloads = downloads.clone();
     let shared_preferences = preferences.clone();
@@ -1478,6 +1480,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let page_pointer_proxy = proxy.clone();
         let page_escape_proxy = proxy.clone();
         let page_popup_active = page_downloads_popup_active.clone();
+        let page_proton_active = page_proton_popup_active.clone();
         let nav_state = shared_state.clone();
         let download_store_start = shared_downloads.clone();
         let is_new_tab = url == NEW_TAB_URL;
@@ -1493,6 +1496,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_ipc_handler(move |request| {
                 if request.into_body() == "downloads-page-pointerdown" {
                     let _ = page_pointer_proxy.send_event(Msg::DownloadsPopupDismiss);
+                    let _ = page_pointer_proxy.send_event(Msg::ProtonDismiss);
                 }
             });
         if is_new_tab {
@@ -1534,7 +1538,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Escape en la página cierra el desplegable solo cuando está abierto.
         unsafe {
             let controller = page.controller();
-            let popup_active = page_popup_active.clone();
+            let download_popup_active = page_popup_active.clone();
+            let proton_active = page_proton_active.clone();
             let mut escape_token = Default::default();
             let escape_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -1544,12 +1549,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     args.KeyEventKind(&mut kind)?;
                     args.VirtualKey(&mut key)?;
                 }
-                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                    && key == 0x1B
-                    && popup_active.load(std::sync::atomic::Ordering::SeqCst)
-                {
-                    unsafe { args.SetHandled(true)?; }
-                    let _ = page_escape_proxy.send_event(Msg::DownloadsPopupDismiss);
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
+                    let close_downloads = download_popup_active.load(std::sync::atomic::Ordering::SeqCst);
+                    let close_proton = proton_active.load(std::sync::atomic::Ordering::SeqCst);
+                    if close_downloads || close_proton {
+                        unsafe { args.SetHandled(true)?; }
+                        if close_downloads { let _ = page_escape_proxy.send_event(Msg::DownloadsPopupDismiss); }
+                        if close_proton { let _ = page_escape_proxy.send_event(Msg::ProtonDismiss); }
+                    }
                 }
                 Ok(())
             }));
@@ -1608,6 +1615,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Event::LoopDestroyed => {
                 downloads_popup.take();
                 downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                proton_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                 windows.clear();
                 return;
             }
@@ -1640,12 +1648,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
                 // En Windows una ventana minimizada informa un área cliente de 0×0.
-                if (window.is_minimized() || size.width == 0 || size.height == 0) && downloads_popup.take().is_some() {
-                    downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
-                    let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                if window.is_minimized() || size.width == 0 || size.height == 0 {
+                    if downloads_popup.take().is_some() {
+                        downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                        let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                    }
+                    if proton_popup_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        if let Some(view) = proton_popup.as_ref() { let _ = view.set_visible(false); }
+                        let _ = bar.evaluate_script("window.protonPopupClosed()");
+                    }
                 }
                 update_bounds(&window, &bar, &tabs, current, !panel.is_empty());
                 if let Some(view) = downloads_popup.as_ref() { raise(view); }
+                if proton_popup_active.load(std::sync::atomic::Ordering::SeqCst) {
+                    if let Some(view) = proton_popup.as_ref() { raise(view); }
+                }
                 return;
             }
             // F11 con el foco fuera de cualquier WebView2.
@@ -1804,11 +1821,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     last_shield_refresh = Instant::now();
                 }
                 Msg::Wa(js) => { let _ = bar.evaluate_script(&js); return; }
-                Msg::ProtonLostFocus => {
+                Msg::ProtonDismiss => {
+                    proton_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                     if let Some(view) = proton_popup.as_ref() {
                         let _ = view.set_visible(false);
                     }
                     let _ = bar.evaluate_script("window.protonPopupClosed()");
+                    return;
                 }
                 Msg::DownloadsPopupDismiss => {
                     if downloads_popup.take().is_some() {
@@ -1826,10 +1845,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     match command {
                         "proton-open" | "proton-position" => {
                             let should_focus = command == "proton-open";
+                            if should_focus {
+                                proton_popup_active.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
                             let bounds = proton_popup_bounds(&window, argument);
                             if proton_popup.is_none() {
-                                // La barra ya creó el entorno con extensiones habilitadas.
-                                // Compartirlo evita otra sesión y conserva el login de Proton.
+                                // Comparte el entorno de la barra para mantener instalada y autenticada la extensión.
                                 let popup_open_proxy = proton_popup_proxy.clone();
                                 match WebViewBuilder::new()
                                     .with_environment(bar.environment())
@@ -1839,20 +1860,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         let _ = popup_open_proxy.send_event(Msg::Open(url));
                                         wry::NewWindowResponse::Deny
                                     })
+                                    .with_url(PROTON_POPUP_URL)
                                     .build_as_child(&window)
                                 {
                                     Ok(view) => {
-                                        let focus_proxy = proton_popup_proxy.clone();
                                         let key_proxy = proton_popup_proxy.clone();
                                         unsafe {
                                             let controller = view.controller();
-                                            let mut focus_token = Default::default();
-                                            let focus_handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
-                                                let _ = focus_proxy.send_event(Msg::ProtonLostFocus);
-                                                Ok(())
-                                            }));
-                                            let _ = controller.add_LostFocus(&focus_handler, &mut focus_token);
-
                                             let mut key_token = Default::default();
                                             let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                                                 let Some(args) = args else { return Ok(()) };
@@ -1864,20 +1878,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                                 }
                                                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
                                                     unsafe { args.SetHandled(true)?; }
-                                                    let _ = key_proxy.send_event(Msg::ProtonLostFocus);
+                                                    let _ = key_proxy.send_event(Msg::ProtonDismiss);
                                                 }
                                                 Ok(())
                                             }));
                                             let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
                                         }
-                                        if let Err(error) = view.load_url(PROTON_POPUP_URL) {
-                                            let message = serde_json::to_string(&format!("No se pudo cargar Proton VPN: {error}"))
-                                                .unwrap_or_else(|_| "\"No se pudo cargar Proton VPN\"".into());
-                                            let _ = bar.evaluate_script(&format!("window.protonPopupError({message})"));
-                                        }
                                         proton_popup = Some(view);
                                     }
                                     Err(error) => {
+                                        proton_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                                         let message = serde_json::to_string(&format!("No se pudo abrir Proton VPN: {error}"))
                                             .unwrap_or_else(|_| "\"No se pudo abrir Proton VPN\"".into());
                                         let _ = bar.evaluate_script(&format!("window.protonPopupError({message})"));
@@ -1889,10 +1899,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if should_focus {
                                     let _ = view.set_visible(true);
                                     let _ = view.focus();
+                                    raise(view);
+                                } else if proton_popup_active.load(std::sync::atomic::Ordering::SeqCst) {
+                                    raise(view);
                                 }
                             }
                         }
                         "proton-close" => {
+                            proton_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                             if let Some(view) = proton_popup.as_ref() {
                                 let _ = view.set_visible(false);
                             }
@@ -2421,6 +2435,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
             let _ = bar.evaluate_script("window.downloadsPopupClosed()");
         }
+        if tab_changed && proton_popup_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            if let Some(view) = proton_popup.as_ref() { let _ = view.set_visible(false); }
+            let _ = bar.evaluate_script("window.protonPopupClosed()");
+        }
         if tab_changed {
             clock = clock.saturating_add(1);
             if let Some(previous) = tabs.iter_mut().find(|tab| tab.id == previous_id) {
@@ -2484,6 +2502,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
         detached_download_tabs.retain(|(tab_id, _)| downloads.borrow().has_active_for_tab(*tab_id));
         let _ = bar.evaluate_script(&format!("render({data})"));
+        if proton_popup_active.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Some(view) = proton_popup.as_ref() { raise(view); }
+        }
         if let Some(view) = downloads_popup.as_ref() {
             let popup_payload = serde_json::json!({
                 "downloads": &downloads_snapshot,

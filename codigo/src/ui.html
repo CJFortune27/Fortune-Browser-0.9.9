@@ -331,11 +331,19 @@ function protonPopupArgs(){
   const x=Math.max(8,Math.min(window.innerWidth-width-8,rect.right-width));
   return Math.round(x)+' '+Math.round(rect.bottom+5)+' '+width+' 620';
 }
+function closeProtonPopup(notify=true){
+  if(!protonPopupOpen)return;
+  protonPopupOpen=false;
+  vpnButton.classList.remove('open');
+  vpnButton.setAttribute('aria-expanded','false');
+  if(notify)s('proton-close');
+}
 function toggleProtonPopup(){
-  protonPopupOpen=!protonPopupOpen;
-  vpnButton.classList.toggle('open',protonPopupOpen);
-  vpnButton.setAttribute('aria-expanded',String(protonPopupOpen));
-  s(protonPopupOpen?'proton-open':'proton-close',protonPopupOpen?protonPopupArgs():'');
+  if(protonPopupOpen){closeProtonPopup();return}
+  protonPopupOpen=true;
+  vpnButton.classList.add('open');
+  vpnButton.setAttribute('aria-expanded','true');
+  s('proton-open',protonPopupArgs());
 }
 let protonPositionFrame=0;
 function updateProtonPopupPosition(){
@@ -345,14 +353,22 @@ function updateProtonPopupPosition(){
     if(protonPopupOpen)s('proton-position',protonPopupArgs());
   });
 }
-window.protonPopupClosed=()=>{
-  protonPopupOpen=false;vpnButton.classList.remove('open');vpnButton.setAttribute('aria-expanded','false');
-};
+window.protonPopupClosed=()=>closeProtonPopup(false);
 window.protonPopupError=message=>{
-  window.protonPopupClosed();
+  closeProtonPopup(false);
   vpnButton.title=String(message||'No se pudo abrir Proton VPN');
 };
 window.addEventListener('resize',updateProtonPopupPosition);
+document.addEventListener('pointerdown',event=>{
+  if(protonPopupOpen&&!vpnButton.contains(event.target))closeProtonPopup();
+},true);
+window.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&protonPopupOpen){
+    event.preventDefault();
+    event.stopPropagation();
+    closeProtonPopup();
+  }
+},true);
 
 // El resumen se hospeda en un WebView hijo; no modifica el alto de la barra.
 let downloadsPopupOpen=false,downloadsPopupPositionFrame=0;
