@@ -1007,6 +1007,7 @@ struct HistorySuggestion {
     search: bool,
     visits: u32,
     recency: usize,
+    source_priority: u8,
 }
 
 const MAX_HISTORY_SUGGESTIONS: usize = 250;
@@ -1033,11 +1034,38 @@ fn extract_search_term(url: &str) -> Option<String> {
 
 fn build_history_suggestions(
     history: &VecDeque<PageRecord>,
+    bookmarks: &VecDeque<PageRecord>,
     query: &str,
 ) -> Vec<serde_json::Value> {
     let query = query.trim().to_lowercase();
-    let mut positions: HashMap<String, usize> = HashMap::with_capacity(history.len());
-    let mut items: Vec<HistorySuggestion> = Vec::with_capacity(history.len());
+    let mut positions: HashMap<String, usize> =
+        HashMap::with_capacity(history.len() + bookmarks.len());
+    let mut items: Vec<HistorySuggestion> =
+        Vec::with_capacity(history.len() + bookmarks.len());
+
+    // Los marcadores se insertan primero para que, si una URL también aparece
+    // en el historial, conserve la etiqueta de marcador y no se duplique.
+    for (recency, record) in bookmarks.iter().enumerate() {
+        let key = format!("url:{}", record.url.to_lowercase());
+        if positions.contains_key(&key) {
+            continue;
+        }
+        positions.insert(key, items.len());
+        items.push(HistorySuggestion {
+            value: record.url.clone(),
+            label: if record.title.trim().is_empty() {
+                record.url.clone()
+            } else {
+                record.title.clone()
+            },
+            url: record.url.clone(),
+            kind: "Marcador",
+            search: false,
+            visits: record.visits.max(1),
+            recency,
+            source_priority: 0,
+        });
+    }
 
     // El historial ya se conserva de más reciente a más antiguo. Se mantiene
     // esa posición como desempate estable después de sumar visitas duplicadas.
@@ -1078,6 +1106,7 @@ fn build_history_suggestions(
             search,
             visits: record.visits.max(1),
             recency,
+            source_priority: 1,
         });
     }
 
@@ -1102,6 +1131,7 @@ fn build_history_suggestions(
     ranked.sort_by(|(score_a, a), (score_b, b)| {
         score_b
             .cmp(score_a)
+            .then_with(|| a.source_priority.cmp(&b.source_priority))
             .then_with(|| b.visits.cmp(&a.visits))
             .then_with(|| a.recency.cmp(&b.recency))
     });
@@ -1329,7 +1359,7 @@ impl BrowserData {
     }
 
     fn suggestions_json(&self, query: &str) -> Vec<serde_json::Value> {
-        build_history_suggestions(&self.history, query)
+        build_history_suggestions(&self.history, &self.bookmarks, query)
     }
 
     fn records_json(records: &VecDeque<PageRecord>) -> Vec<serde_json::Value> {
@@ -4469,11 +4499,36 @@ mod stabilization_tests {
         ]
         .into_iter()
         .collect();
-        let results = build_history_suggestions(&history, "fortune");
+        let results = build_history_suggestions(&history, &VecDeque::new(), "fortune");
         assert_eq!(results.len(), 2);
         assert_eq!(results[0]["value"], "Fortune");
         assert_eq!(results[0]["visits"], 5);
         assert_eq!(results[0]["search"], true);
+    }
+
+    #[test]
+    fn bookmark_suggestions_are_prioritized_and_deduplicated_against_history() {
+        let history: VecDeque<_> = vec![
+            record("Visita frecuente", "https://fortune.example/", 5),
+            record("Fortune Docs", "https://docs.fortune.example/", 1),
+        ]
+        .into_iter()
+        .collect();
+        let bookmarks: VecDeque<_> = vec![record(
+            "Fortune guardado",
+            "https://fortune.example/",
+            1,
+        )]
+        .into_iter()
+        .collect();
+
+        let results = build_history_suggestions(&history, &bookmarks, "fortune");
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["kind"], "Marcador");
+        assert_eq!(results[0]["label"], "Fortune guardado");
+        assert_eq!(results[0]["url"], "https://fortune.example/");
+        assert_eq!(results[0]["visits"], 6);
     }
 
     #[test]
@@ -4487,7 +4542,7 @@ mod stabilization_tests {
                 )
             })
             .collect();
-        let results = build_history_suggestions(&history, "example.com/29");
+        let results = build_history_suggestions(&history, &VecDeque::new(), "example.com/29");
         assert!(results.len() <= MAX_HISTORY_SUGGESTIONS);
         assert!(results.iter().all(|item| item["url"]
             .as_str()

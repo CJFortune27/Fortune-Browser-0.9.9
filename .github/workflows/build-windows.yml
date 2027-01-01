@@ -100,7 +100,7 @@ jobs:
       - name: Assemble portable package
         shell: pwsh
         run: |
-          $package = Join-Path $PWD 'FortuneBrowser-win64'
+          $package = Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-win64'
           if (Test-Path $package) { Remove-Item $package -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $package | Out-Null
 
@@ -117,20 +117,23 @@ jobs:
           Copy-Item 'wa' $package -Recurse
           Copy-Item 'lists' $package -Recurse
           if (Test-Path 'LEEME.txt') { Copy-Item 'LEEME.txt' $package }
+          if (Test-Path 'CHANGELOG.md') { Copy-Item 'CHANGELOG.md' $package }
           Copy-Item 'LICENSE' $package
           Copy-Item 'THIRD-PARTY-NOTICES.txt' $package
           Copy-Item 'LICENSES' $package -Recurse
 
-          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','LICENSE','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
+          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','LICENSE','CHANGELOG.md','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
             if (-not (Test-Path (Join-Path $package $required))) { throw "Falta recurso obligatorio: $required" }
           }
-          Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-Windows-x64.zip' -Force
+          Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-1.0.0-Preview-Windows-x64.zip' -Force
+          # Alias compatible con la publicación estable 0.9.9 que usa el mismo workflow en main.
+          Copy-Item 'FortuneBrowser-1.0.0-Preview-Windows-x64.zip' 'FortuneBrowser-Windows-x64.zip' -Force
 
       - name: Upload portable Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: FortuneBrowser-0.9.9-Windows-x64
-          path: FortuneBrowser-Windows-x64.zip
+          name: FortuneBrowser-1.0.0-Preview-Windows-x64
+          path: FortuneBrowser-1.0.0-Preview-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -145,8 +148,8 @@ jobs:
           $tag = 'v0.9.9'
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag FortuneBrowser-Windows-x64.zip --clobber
+            gh release upload $tag FortuneBrowser-1.0.0-Preview-Windows-x64.zip --clobber
           } else {
-            gh release create $tag FortuneBrowser-Windows-x64.zip --title 'Fortune Browser 0.9.9' --notes 'Portable Windows x64 build for Fortune Browser 0.9.9.' --target $env:GITHUB_SHA --latest
+            gh release create $tag FortuneBrowser-1.0.0-Preview-Windows-x64.zip --title 'Fortune Browser 0.9.9' --notes 'Portable Windows x64 build for Fortune Browser 0.9.9.' --target $env:GITHUB_SHA --latest
           }
           if ($LASTEXITCODE -ne 0) { throw 'No se pudo publicar el ZIP en GitHub Releases.' }

@@ -1,4 +1,4 @@
-FORTUNE BROWSER 0.9.9 — PAQUETE PORTÁTIL CON PROTON VPN
+FORTUNE BROWSER 1.0.0 PREVIEW — PAQUETE PORTÁTIL DE PREPARACIÓN
 
 INICIO
 1. Extrae todo el ZIP en una carpeta local.
@@ -33,9 +33,10 @@ LICENCIA
 - Los componentes y recursos de terceros conservan sus propias licencias. Revisa THIRD-PARTY-NOTICES.txt y la carpeta LICENSES.
 
 COMPILAR
+- Esta es una compilación Preview de preparación para 1.0.0; todavía no representa el lanzamiento final.
 - Windows x64 con Node.js 22, Corepack/pnpm y Rust/MSVC: ejecuta build-release.bat.
 - El script descarga la revisión fijada de la extensión oficial Proton VPN, compila sus archivos y los empaqueta con Fortune.
-- Alternativamente, sube el proyecto a GitHub y descarga el artefacto FortuneBrowser-0.9.9-Windows-x64 desde Actions.
+- Alternativamente, descarga el artefacto FortuneBrowser-1.0.0-Preview-Windows-x64 desde Actions. Esta compilación Preview se mantiene separada de la descarga estable 0.9.9.
 
 DIAGNÓSTICO
 Si Fortune no inicia, revisa %LOCALAPPDATA%\Fortune\startup.log.

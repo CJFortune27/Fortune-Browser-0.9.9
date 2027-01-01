@@ -607,7 +607,7 @@ function hideSuggestions(){suggestionRequest++;if(suggestionTimer){clearTimeout(
 function chooseSuggestion(item){if(!item)return;address.value=item.value;hideSuggestions();s(item.search?'search':'go',item.value)}
 function renderSuggestions(){
   if(document.activeElement!==address){hideSuggestions();return;}
-  // Rust ya filtró, deduplicó, ordenó y limitó el historial; aquí solo se representa.
+  // Rust ya filtró, deduplicó, ordenó y limitó el historial y los marcadores; aquí solo se representan.
   const ranked=suggestionItems.slice(0,8);
   visibleSuggestions=ranked;suggestionIndex=-1;suggestionBox.replaceChildren();
   for(const item of ranked){
