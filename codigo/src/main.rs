@@ -10,6 +10,8 @@ mod storage;
 use downloads::should_retain_download_operation;
 use downloads::DownloadStore;
 use navigation::{browser_shortcut_command, command_line_urls};
+#[cfg(test)]
+use std::collections::VecDeque;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -20,8 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 use storage::BrowserData;
-#[cfg(test)]
-use std::collections::VecDeque;
 #[cfg(test)]
 use storage::{build_history_suggestions, PageRecord, MAX_HISTORY_SUGGESTIONS};
 #[cfg(target_os = "windows")]
