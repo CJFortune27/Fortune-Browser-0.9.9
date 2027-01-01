@@ -105,7 +105,12 @@ fn host_of(url: &str) -> String {
 }
 
 /// Conecta una vista (pestaña, emergente o la propia interfaz).
-pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>, is_private: bool) -> windows_core::Result<()> {
+pub fn attach(
+    view: &WebView,
+    id: u32,
+    proxy: EventLoopProxy<Msg>,
+    is_private: bool,
+) -> windows_core::Result<()> {
     let core = view.webview();
     unsafe {
         let mut token = Default::default();

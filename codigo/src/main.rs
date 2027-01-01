@@ -347,9 +347,17 @@ fn load_session(dir: &Path) -> (Vec<(String, String, bool, bool)>, usize) {
     (tabs, current)
 }
 fn save_session(dir: &Path, tabs: &[Tab], current: usize) {
-    let persistent = tabs.iter().filter(|tab| !tab.is_private).collect::<Vec<_>>();
-    let current_id = tabs.get(current).filter(|tab| !tab.is_private).map(|tab| tab.id);
-    let saved_current = current_id.and_then(|id| persistent.iter().position(|tab| tab.id == id)).unwrap_or(0);
+    let persistent = tabs
+        .iter()
+        .filter(|tab| !tab.is_private)
+        .collect::<Vec<_>>();
+    let current_id = tabs
+        .get(current)
+        .filter(|tab| !tab.is_private)
+        .map(|tab| tab.id);
+    let saved_current = current_id
+        .and_then(|id| persistent.iter().position(|tab| tab.id == id))
+        .unwrap_or(0);
     let value = serde_json::json!({
         "version": 1,
         "current": saved_current.min(persistent.len().saturating_sub(1)),
@@ -1292,10 +1300,16 @@ impl DownloadStore {
 
     fn start_with_privacy(&mut self, tab_id: u32, url: String, path: PathBuf, is_private: bool) {
         let entry = DownloadEntry {
-            id: self.next_id, is_private, tab_id, url,
+            id: self.next_id,
+            is_private,
+            tab_id,
+            url,
             path: path.to_string_lossy().to_string(),
-            status: "En curso".into(), received_bytes: 0, total_bytes: 0,
-            can_resume: false, operation_attached: false,
+            status: "En curso".into(),
+            received_bytes: 0,
+            total_bytes: 0,
+            can_resume: false,
+            operation_attached: false,
         };
         self.next_id = self.next_id.saturating_add(1);
         self.entries.push_front(entry);
@@ -1403,14 +1417,22 @@ impl DownloadStore {
     }
 
     fn has_active_private(&self) -> bool {
-        self.entries.iter().any(|entry| entry.is_private
-            && (entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume))
+        self.entries.iter().any(|entry| {
+            entry.is_private
+                && (entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume)
+        })
     }
 
     fn clear_private_entries(&mut self) {
-        let ids = self.entries.iter().filter(|entry| entry.is_private)
-            .map(|entry| entry.id).collect::<Vec<_>>();
-        for id in ids { self.operations.remove(&id); }
+        let ids = self
+            .entries
+            .iter()
+            .filter(|entry| entry.is_private)
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.operations.remove(&id);
+        }
         self.entries.retain(|entry| !entry.is_private);
         self.save();
     }
@@ -1484,7 +1506,12 @@ impl DownloadStore {
     }
 
     fn clear_finished(&mut self, is_private: bool) {
-        self.entries.retain(|entry| entry.is_private != is_private || entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume);
+        self.entries.retain(|entry| {
+            entry.is_private != is_private
+                || entry.status == "En curso"
+                || entry.status == "Pausada"
+                || entry.can_resume
+        });
         self.save();
     }
 }
@@ -2361,7 +2388,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup_urls = command_line_urls();
     let data_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("Fortune");
     fs::create_dir_all(&data_dir)?;
-    let private_profile_root = std::env::temp_dir().join("FortuneBrowser").join("PrivateSessions");
+    let private_profile_root = std::env::temp_dir()
+        .join("FortuneBrowser")
+        .join("PrivateSessions");
     privacy::cleanup_stale_private_profiles(&private_profile_root)?;
     let private_runtime: Rc<RefCell<Option<PrivateRuntime>>> = Rc::new(RefCell::new(None));
     let private_runtime_for_tabs = private_runtime.clone();
@@ -2496,25 +2525,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                              is_private: bool,
                              area: Rect|
           -> Result<WebView, Box<dyn std::error::Error>> {
-        let mut private_guard = if is_private { Some(private_context_for_tabs.borrow_mut()) } else { None };
+        let mut private_guard = if is_private {
+            Some(private_context_for_tabs.borrow_mut())
+        } else {
+            None
+        };
         if let Some(runtime_ref) = private_guard.as_mut() {
             let runtime_slot: &mut Option<PrivateRuntime> = &mut **runtime_ref;
             if runtime_slot.is_none() {
-                let profile_dir = privacy::create_private_profile(&private_profile_root_for_factory)?;
+                let profile_dir =
+                    privacy::create_private_profile(&private_profile_root_for_factory)?;
                 privacy::copy_filter_lists(&private_filter_source, &profile_dir)?;
                 let private_shield = Rc::new(RefCell::new(shield::Shield::load(&profile_dir)));
                 let context = WebContext::new(Some(profile_dir.clone()));
-                *runtime_slot = Some(PrivateRuntime { profile_dir, context, shield: private_shield });
+                *runtime_slot = Some(PrivateRuntime {
+                    profile_dir,
+                    context,
+                    shield: private_shield,
+                });
             }
         }
         let tab_shield = if is_private {
-            private_guard.as_ref().expect("private context guard").as_ref()
-                .expect("private runtime initialized").shield.clone()
-        } else { shared_state.clone() };
+            private_guard
+                .as_ref()
+                .expect("private context guard")
+                .as_ref()
+                .expect("private runtime initialized")
+                .shield
+                .clone()
+        } else {
+            shared_state.clone()
+        };
         let web_context: &mut WebContext = if let Some(runtime_ref) = private_guard.as_mut() {
             let runtime_slot: &mut Option<PrivateRuntime> = &mut **runtime_ref;
-            &mut runtime_slot.as_mut().expect("private runtime initialized").context
-        } else { &mut context };
+            &mut runtime_slot
+                .as_mut()
+                .expect("private runtime initialized")
+                .context
+        } else {
+            &mut context
+        };
         let (p_nav, p_title, p_open, p_blocked, p_finished, p_download_start) = (
             proxy.clone(),
             proxy.clone(),
@@ -2559,7 +2609,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             });
         if is_new_tab {
             let private_preferences = Preferences::default();
-            let html = if is_private { build_new_tab_html(&private_preferences) } else { build_new_tab_html(&shared_preferences.borrow()) };
+            let html = if is_private {
+                build_new_tab_html(&private_preferences)
+            } else {
+                build_new_tab_html(&shared_preferences.borrow())
+            };
             builder = builder.with_html(html);
         }
         let page = builder
@@ -2587,9 +2641,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = p_download_start.send_event(Msg::DownloadStarted(id));
                 let destination = download_store_start.borrow().destination(&url, path);
                 *path = destination.clone();
-                download_store_start
-                    .borrow_mut()
-                    .start_with_privacy(id, url, destination.clone(), is_private);
+                download_store_start.borrow_mut().start_with_privacy(
+                    id,
+                    url,
+                    destination.clone(),
+                    is_private,
+                );
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
@@ -2734,7 +2791,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             favicon_uri: None,
             pinned: false,
             audio_playing: false,
-            muted: false, is_private: false,
+            muted: false,
+            is_private: false,
             view: None,
             used: 0,
         }]
@@ -2750,7 +2808,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 favicon_uri: None,
                 pinned,
                 audio_playing: false,
-                muted, is_private: false,
+                muted,
+                is_private: false,
                 view: None,
                 used: 0,
             })
@@ -2777,7 +2836,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 favicon_uri: None,
                 pinned: false,
                 audio_playing: false,
-                muted: false, is_private: false,
+                muted: false,
+            is_private: false,
                 view: None,
                 used: 0,
             });
@@ -2791,7 +2851,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tabs.iter().map(|tab| (tab.id, tab.url.clone())).collect();
     let active_url = tabs[current].url.clone();
     let active_id = tabs[current].id;
-    tabs[current].view = Some(make_tab(&window, active_id, &active_url, tabs[current].is_private, body)?);
+    tabs[current].view = Some(make_tab(
+        &window,
+        active_id,
+        &active_url,
+        tabs[current].is_private,
+        body,
+    )?);
     if tabs[current].muted {
         if let Some(view) = tabs[current].view.as_ref() {
             if let Ok(core) = view.webview().cast::<ICoreWebView2_8>() {
@@ -2821,9 +2887,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let private_runtime_for_events = private_runtime_for_shield.clone();
     let shield_for_tab = move |is_private: bool| -> Rc<RefCell<shield::Shield>> {
         if is_private {
-            private_runtime_for_events.borrow().as_ref()
-                .map(|runtime| runtime.shield.clone()).unwrap_or_else(|| normal_shield_for_tabs.clone())
-        } else { normal_shield_for_tabs.clone() }
+            private_runtime_for_events
+                .borrow()
+                .as_ref()
+                .map(|runtime| runtime.shield.clone())
+                .unwrap_or_else(|| normal_shield_for_tabs.clone())
+        } else {
+            normal_shield_for_tabs.clone()
+        }
     };
     let mut loading = std::collections::HashSet::<u32>::new();
     events.run(move |event, target, control_flow| {
@@ -4067,7 +4138,8 @@ mod stabilization_tests {
             favicon_uri: None,
             pinned: false,
             audio_playing: false,
-            muted: false, is_private: false,
+            muted: false,
+            is_private: false,
             view: None,
             used: id as u64,
         }
@@ -4671,7 +4743,8 @@ mod stabilization_tests {
         private_tab.is_private = true;
         let normal_last = tab(13);
         save_session(&dir, &[normal_first, private_tab, normal_last], 1);
-        let stored: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("session.json")).unwrap()).unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("session.json")).unwrap()).unwrap();
         let saved_tabs = stored["tabs"].as_array().unwrap();
         assert_eq!(saved_tabs.len(), 2);
         assert_eq!(saved_tabs[0]["url"], "https://11.example");
@@ -4687,14 +4760,19 @@ mod stabilization_tests {
     fn private_download_rows_are_memory_only_and_profile_scoped() {
         let dir = temporary_profile_dir("private-download");
         let mut store = DownloadStore::load(&dir);
-        store.start_with_privacy(12, "https://example.com/private-file.bin".into(), dir.join("private-file.bin"), true);
+        store.start_with_privacy(
+            12,
+            "https://example.com/private-file.bin".into(),
+            dir.join("private-file.bin"),
+            true,
+        );
         assert!(store.snapshot(false).is_empty());
         assert_eq!(store.snapshot(true).len(), 1);
-        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&store.history_path).unwrap()).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&store.history_path).unwrap()).unwrap();
         assert!(saved.as_array().unwrap().is_empty());
         let restored = DownloadStore::load(&dir);
         assert!(restored.entries.is_empty());
         let _ = fs::remove_dir_all(dir);
     }
-
 }

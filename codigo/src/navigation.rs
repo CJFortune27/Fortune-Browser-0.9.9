@@ -48,7 +48,10 @@ mod tests {
 
     #[test]
     fn shortcut_mapping_preserves_navigation_commands() {
-        assert_eq!(browser_shortcut_command(0x4E, true, true).as_deref(), Some("private-new"));
+        assert_eq!(
+            browser_shortcut_command(0x4E, true, true).as_deref(),
+            Some("private-new")
+        );
         assert_eq!(
             browser_shortcut_command(0x09, true, false).as_deref(),
             Some("tab-next")
