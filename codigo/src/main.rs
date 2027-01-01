@@ -1483,28 +1483,23 @@ fn main() {
 
 fn report_startup_failure(message: &str) {
     use std::io::Write;
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let directory = base.join("Fortune");
-    let _ = fs::create_dir_all(&directory);
-    let log_path = directory.join("startup.log");
-    if fs::metadata(&log_path).map(|metadata| metadata.len() > 256 * 1024).unwrap_or(false) {
-        let _ = fs::write(&log_path, "Registro reiniciado por superar 256 KiB.\n");
-    }
-    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(&log_path) {
-        let _ = writeln!(log, "{}", message);
-    }
-
-    #[cfg(target_os = "windows")]
+    let base=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let directory=base.join("Fortune");
+    let _=fs::create_dir_all(&directory);
+    let log_path=directory.join("startup.log");
+    // Solo se registra una categoría fija; nunca texto del error, URL, ruta, usuario
+    // ni contenido de páginas. También sanea archivos heredados de versiones previas.
+    let category=if message.contains("No se pudo iniciar"){"startup"}
+        else if message.contains("Fallo interno"){"panic"}else{"application"};
+    let _=atomic_write(&log_path,format!("event={category}\n").as_bytes());
+    #[cfg(target_os="windows")]
     unsafe {
         use std::ffi::c_void;
-        #[link(name = "user32")]
-        extern "system" { fn MessageBoxW(owner: *mut c_void, text: *const u16, caption: *const u16, kind: u32) -> i32; }
-        let text: Vec<u16> = message.chars().take(1800).chain(std::iter::once('\0')).collect::<String>().encode_utf16().collect();
-        let caption: Vec<u16> = "Fortune Browser — error de inicio".encode_utf16().chain(std::iter::once(0)).collect();
-        // MB_ICONERROR | MB_SETFOREGROUND: visible sin convertirse en diálogo system-modal.
-        let _ = MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10 | 0x10000);
+        #[link(name="user32")]
+        extern "system" {fn MessageBoxW(owner:*mut c_void,text:*const u16,caption:*const u16,kind:u32)->i32;}
+        let text:Vec<u16>=message.chars().take(1800).collect::<String>().encode_utf16().chain([0]).collect();
+        let caption:Vec<u16>="Fortune Browser — error de inicio".encode_utf16().chain([0]).collect();
+        let _=MessageBoxW(std::ptr::null_mut(),text.as_ptr(),caption.as_ptr(),0x10|0x10000);
     }
 }
 

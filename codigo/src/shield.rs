@@ -12,7 +12,7 @@ use webview2_com::{
     Microsoft::Web::WebView2::Win32::*,
     WebResourceRequestedEventHandler,
 };
-use windows_core::{w, Interface, PWSTR};
+use windows_core::{w, Interface, PCWSTR, PWSTR};
 
 const MAX_RECENT_BLOCKS: usize = 24;
 
@@ -264,6 +264,42 @@ impl Shield {
 
     /// Evalúa una solicitud ya interceptada por WebView2. El motor y las listas
     /// viven durante toda la sesión; no se recompilan ni se copian por petición.
+    /// Returns whether the request is blocked, plus any resource redirect or URL rewrite.
+    pub fn inspect_request(
+        &mut self,
+        tab_id: u32,
+        target_url: &str,
+        page_url: &str,
+        resource_type: &str,
+        method: &str,
+    ) -> (bool, Option<String>, Option<String>) {
+        if !self.on { return (false, None, None); }
+        let resolved_page_url=if page_url.is_empty(){
+            self.pages.get(&tab_id).map(|stats|stats.url.clone()).unwrap_or_default()
+        }else{page_url.to_string()};
+        let page_host=self.pages.get(&tab_id).map(|stats|stats.host.as_str()).unwrap_or_default();
+        if self.is_excepted_host(page_host){return (false,None,None)}
+        let stats=self.pages.entry(tab_id).or_default();
+        stats.evaluated=stats.evaluated.saturating_add(1);
+        self.total_evaluated=self.total_evaluated.saturating_add(1);
+        let method=if method.trim().is_empty(){"get"}else{method};
+        let result=Request::new(target_url,&resolved_page_url,resource_type,&method.to_ascii_lowercase())
+            .map(|request|self.engine.check_network_request(&request))
+            .unwrap_or_default();
+        let blocked=result.should_block();
+        if blocked {
+            self.total_blocked=self.total_blocked.saturating_add(1);
+            let stats=self.pages.entry(tab_id).or_default();
+            stats.blocked=stats.blocked.saturating_add(1);
+            let logged_url=target_url.chars().take(260).collect::<String>();
+            stats.recent.push_front(BlockedEntry{url:logged_url,kind:resource_type.to_string()});
+            stats.recent.truncate(MAX_RECENT_BLOCKS);
+        }
+        let redirect=if blocked { result.redirect.filter(|value|value.starts_with("data:")&&value.len()<=2*1024*1024) } else { None };
+        let rewritten=if !blocked { result.rewritten_url.filter(|value|value.len()<=8192&&Url::parse(value).is_ok_and(|url|matches!(url.scheme(),"http"|"https"))) } else {None};
+        (blocked,redirect,rewritten)
+    }
+
     pub fn should_block(
         &mut self,
         tab_id: u32,
@@ -272,45 +308,7 @@ impl Shield {
         resource_type: &str,
         method: &str,
     ) -> bool {
-        if !self.on {
-            return false;
-        }
-        // WebView2 puede entregar Source vacío durante los primeros recursos de
-        // una navegación. Usamos la URL capturada en NavigationStarting como respaldo.
-        let resolved_page_url = if page_url.is_empty() {
-            self.pages.get(&tab_id).map(|stats| stats.url.clone()).unwrap_or_default()
-        } else {
-            page_url.to_string()
-        };
-        let page_host = self
-            .pages
-            .get(&tab_id)
-            .map(|stats| stats.host.as_str())
-            .unwrap_or_default();
-        if self.is_excepted_host(page_host) {
-            return false;
-        }
-
-        let stats = self.pages.entry(tab_id).or_default();
-        stats.evaluated = stats.evaluated.saturating_add(1);
-        self.total_evaluated = self.total_evaluated.saturating_add(1);
-
-        let method = if method.trim().is_empty() { "get" } else { method };
-        let blocked = Request::new(target_url, &resolved_page_url, resource_type, &method.to_ascii_lowercase())
-            .is_ok_and(|request| self.engine.check_network_request(&request).should_block());
-
-        if blocked {
-            self.total_blocked = self.total_blocked.saturating_add(1);
-            let stats = self.pages.entry(tab_id).or_default();
-            stats.blocked = stats.blocked.saturating_add(1);
-            let logged_url = target_url.chars().take(260).collect::<String>();
-            stats.recent.push_front(BlockedEntry {
-                url: logged_url,
-                kind: resource_type.to_string(),
-            });
-            stats.recent.truncate(MAX_RECENT_BLOCKS);
-        }
-        blocked
+        self.inspect_request(tab_id,target_url,page_url,resource_type,method).0
     }
 
     pub fn toggle_site_exception(&mut self, page_url: &str) -> bool {
@@ -478,12 +476,21 @@ pub fn attach(
                 take(source)
             };
 
-            let blocked = state
+            let (blocked,redirect,rewritten)=state
                 .try_borrow_mut()
-                .is_ok_and(|mut shield| shield.should_block(tab_id, &url, &source_url, kind, &method));
+                .map(|mut shield|shield.inspect_request(tab_id,&url,&source_url,kind,&method))
+                .unwrap_or((false,None,None));
             if blocked {
-                args.SetResponse(&env.CreateWebResourceResponse(None, 403, w!("Blocked by Fortune"), w!(""))?)?;
+                if let Some(destination)=redirect {
+                    let wide:Vec<u16>=destination.encode_utf16().chain([0]).collect();
+                    unsafe{request.SetUri(PCWSTR(wide.as_ptr()))?;}
+                } else {
+                    args.SetResponse(&env.CreateWebResourceResponse(None,403,w!("Blocked by Fortune"),w!(""))?)?;
+                }
                 changed();
+            } else if let Some(destination)=rewritten {
+                let wide:Vec<u16>=destination.encode_utf16().chain([0]).collect();
+                unsafe{request.SetUri(PCWSTR(wide.as_ptr()))?;}
             }
             Ok(())
         }));
