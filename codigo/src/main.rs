@@ -2837,7 +2837,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 pinned: false,
                 audio_playing: false,
                 muted: false,
-            is_private: false,
+                is_private: false,
                 view: None,
                 used: 0,
             });
