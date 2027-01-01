@@ -935,6 +935,7 @@ impl DownloadStore {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) { entry.operation_attached = true; }
     }
 
+    #[cfg(test)]
     fn mark_operation_attached(&mut self, id: u64) {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) { entry.operation_attached = true; }
     }
@@ -1108,7 +1109,7 @@ fn download_toast_script(message: &str, failed: bool) -> String {
     let border = if failed { "#d65b5b" } else { "#7b8798" };
     // Popover entra en el top layer del documento y puede superponerse al
     // elemento <video> que está en fullscreen, a diferencia de un z-index normal.
-    format!(r#"(()=>{{const id='__fortune_download_toast';let host=document.getElementById(id);if(!host){{host=document.createElement('div');host.id=id;host.setAttribute('popover','manual');host.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none;border:0;padding:0;margin:0;background:transparent;overflow:visible';document.documentElement.appendChild(host);host.attachShadow({{mode:'open'}});try{{host.showPopover()}}catch(_){}}}const root=host.shadowRoot;const item=document.createElement('div');item.textContent={message};item.style.cssText='font:13px Segoe UI, sans-serif;color:#f5f5f5;background:rgba(28,30,36,.96);border:1px solid {border};border-radius:9px;padding:10px 14px;box-shadow:0 5px 22px rgba(0,0,0,.35);margin-bottom:7px;max-width:340px;opacity:0;transform:translateY(-5px);transition:opacity .16s,transform .16s';root.appendChild(item);requestAnimationFrame(()=>{{item.style.opacity='1';item.style.transform='translateY(0)'}});setTimeout(()=>{{item.style.opacity='0';item.style.transform='translateY(-5px)';setTimeout(()=>item.remove(),180)}},3600)}})()"#)
+    format!(r#"(()=>{{const id='__fortune_download_toast';let host=document.getElementById(id);if(!host){{host=document.createElement('div');host.id=id;host.setAttribute('popover','manual');host.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none;border:0;padding:0;margin:0;background:transparent;overflow:visible';document.documentElement.appendChild(host);host.attachShadow({{mode:'open'}});try{{if(host.matches(':popover-open'))host.hidePopover();host.showPopover()}}catch(_){}}}else{{try{{if(host.matches(':popover-open'))host.hidePopover();host.showPopover()}}catch(_){}}}const root=host.shadowRoot;const item=document.createElement('div');item.textContent={message};item.style.cssText='font:13px Segoe UI, sans-serif;color:#f5f5f5;background:rgba(28,30,36,.96);border:1px solid {border};border-radius:9px;padding:10px 14px;box-shadow:0 5px 22px rgba(0,0,0,.35);margin-bottom:7px;max-width:340px;opacity:0;transform:translateY(-5px);transition:opacity .16s,transform .16s';root.appendChild(item);requestAnimationFrame(()=>{{item.style.opacity='1';item.style.transform='translateY(0)'}});setTimeout(()=>{{item.style.opacity='0';item.style.transform='translateY(-5px)';setTimeout(()=>item.remove(),180)}},3600)}})()"#)
 }
 
 fn open_downloads_folder(downloads_dir: &Path) {
@@ -2488,6 +2489,7 @@ mod stabilization_tests {
         let script = download_toast_script("Descarga completada", false);
         assert!(script.contains("setAttribute('popover','manual')"));
         assert!(script.contains("showPopover()"));
+        assert!(script.contains("hidePopover()"));
     }
 
     #[test]
