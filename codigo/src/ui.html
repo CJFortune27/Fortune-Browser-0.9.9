@@ -359,8 +359,9 @@ let downloadsPopupOpen=false,downloadsPopupPositionFrame=0;
 const downloadsButtonElement=document.getElementById('downloadsButton');
 function downloadsPopupArgs(){
   const rect=downloadsButtonElement.getBoundingClientRect();
-  const width=Math.min(360,Math.max(180,window.innerWidth-16));
-  const x=Math.max(8,Math.min(window.innerWidth-width-8,rect.right-width));
+  const margin=Math.min(8,Math.max(0,window.innerWidth/2));
+  const width=Math.min(360,Math.max(0,window.innerWidth-margin*2));
+  const x=Math.max(margin,Math.min(window.innerWidth-width-margin,rect.right-width));
   return Math.round(x)+' '+Math.round(rect.bottom+5);
 }
 function closeDownloadsPopup(notify=true){

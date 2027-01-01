@@ -500,7 +500,7 @@ enum Msg {
     DialogDone(bool, String),
     Wa(String),
     ProtonLostFocus,
-    DownloadsPopupLostFocus,
+    DownloadsPopupDismiss,
     DownloadsPopupReady,
     Ui(String),
     Url(u32, String),
@@ -1255,6 +1255,8 @@ fn update_bounds(window: &Window, bar: &WebView, tabs: &[Tab], current: usize, e
     }
 }
 
+// Los clics en la página activa cierran el desplegable mediante IPC, nunca por LostFocus.
+const DOWNLOADS_PAGE_DISMISS_SCRIPT: &str = r#"document.addEventListener('pointerdown',()=>{try{window.ipc?.postMessage('downloads-page-pointerdown')}catch(_){}},true);"#;
 // Solo actúa mientras se reproduce un anuncio; sin temporizadores.
 const YT_SKIP: &str = r#"if(!window.__fy){window.__fy=1;document.addEventListener('timeupdate',e=>{const v=e.target;if(!v.closest('.ad-showing'))return;document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern')?.click();if(isFinite(v.duration))v.currentTime=v.duration},true)}"#;
 
@@ -1275,17 +1277,26 @@ fn proton_popup_bounds(window: &Window, argument: &str) -> Rect {
     }
 }
 
+fn downloads_popup_geometry(size: LogicalSize<f64>, requested_x: f64, requested_y: f64) -> (f64, f64, f64, f64) {
+    // Coordenadas y dimensiones en DIP: Wry aplica el DPI al crear el Rect físico.
+    let horizontal_margin = 8.0_f64.min(size.width.max(0.0) / 2.0);
+    let vertical_margin = 8.0_f64.min(size.height.max(0.0) / 2.0);
+    let width = (size.width - horizontal_margin * 2.0).clamp(0.0, 360.0);
+    let x = requested_x.clamp(horizontal_margin, (size.width - width - horizontal_margin).max(horizontal_margin));
+    let y = requested_y.clamp(vertical_margin, (size.height - vertical_margin - 1.0).max(vertical_margin));
+    let height = (size.height - y - vertical_margin).clamp(0.0, 380.0);
+    (x, y, width, height)
+}
+
 fn downloads_popup_bounds(window: &Window, argument: &str) -> Rect {
     let values: Vec<f64> = argument.split_whitespace()
-        .filter_map(|value| value.parse::<f64>().ok()).collect();
+        .filter_map(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .collect();
     let size: LogicalSize<f64> = window.inner_size().to_logical(window.scale_factor());
-    // Ancho nominal de 360 DIP; se reduce en ventanas estrechas y limita su altura.
-    let width = 360.0_f64.min((size.width - 16.0).max(180.0));
-    let requested_x = values.first().copied().unwrap_or(size.width - width - 8.0);
+    let requested_x = values.first().copied().unwrap_or(size.width - 368.0);
     let requested_y = values.get(1).copied().unwrap_or(BAR - 4.0);
-    let x = requested_x.clamp(8.0, (size.width - width - 8.0).max(8.0));
-    let y = requested_y.clamp(8.0, (size.height - 128.0).max(8.0));
-    let height = 380.0_f64.min((size.height - y - 8.0).max(120.0));
+    let (x, y, width, height) = downloads_popup_geometry(size, requested_x, requested_y);
     Rect {
         position: LogicalPosition::new(x, y).into(),
         size: LogicalSize::new(width, height).into(),
@@ -1442,6 +1453,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Conserva una copia para los callbacks del desplegable fuera de make_tab.
     let proton_popup_proxy = proxy.clone();
     let downloads_popup_proxy = proxy.clone();
+    let downloads_popup_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let page_downloads_popup_active = downloads_popup_active.clone();
     let shared_state = state.clone();
     let shared_downloads = downloads.clone();
     let shared_preferences = preferences.clone();
@@ -1459,6 +1472,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             proxy.clone(),
             proxy.clone(),
         );
+        let page_pointer_proxy = proxy.clone();
+        let page_escape_proxy = proxy.clone();
+        let page_popup_active = page_downloads_popup_active.clone();
         let nav_state = shared_state.clone();
         let download_store_start = shared_downloads.clone();
         let is_new_tab = url == NEW_TAB_URL;
@@ -1469,7 +1485,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Todas las vistas comparten el mismo WebContext/perfil que la barra.
             // WebView2 exige que AreBrowserExtensionsEnabled tenga el mismo valor
             // para cada vista que reutiliza ese directorio de datos.
-            .with_browser_extensions_enabled(true);
+            .with_browser_extensions_enabled(true)
+            .with_initialization_script(DOWNLOADS_PAGE_DISMISS_SCRIPT)
+            .with_ipc_handler(move |request| {
+                if request.into_body() == "downloads-page-pointerdown" {
+                    let _ = page_pointer_proxy.send_event(Msg::DownloadsPopupDismiss);
+                }
+            });
         if is_new_tab {
             let html = build_new_tab_html(&shared_preferences.borrow());
             builder = builder.with_html(html);
@@ -1505,6 +1527,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 true
             })
             .build_as_child(parent)?;
+
+        // Escape en la página cierra el desplegable solo cuando está abierto.
+        unsafe {
+            let controller = page.controller();
+            let popup_active = page_popup_active.clone();
+            let mut escape_token = Default::default();
+            let escape_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                let mut key = 0u32;
+                unsafe {
+                    args.KeyEventKind(&mut kind)?;
+                    args.VirtualKey(&mut key)?;
+                }
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    && key == 0x1B
+                    && popup_active.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    unsafe { args.SetHandled(true)?; }
+                    let _ = page_escape_proxy.send_event(Msg::DownloadsPopupDismiss);
+                }
+                Ok(())
+            }));
+            let _ = controller.add_AcceleratorKeyPressed(&escape_handler, &mut escape_token);
+        }
 
         shield::attach(
             &page.environment(),
@@ -1557,6 +1604,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         match event {
             Event::LoopDestroyed => {
                 downloads_popup.take();
+                downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                 windows.clear();
                 return;
             }
@@ -1587,8 +1635,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 *control_flow = ControlFlow::Exit;
                 return;
             }
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+            Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
+                // En Windows una ventana minimizada informa un área cliente de 0×0.
+                if (size.width == 0 || size.height == 0) && downloads_popup.take().is_some() {
+                    downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                    let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                }
                 update_bounds(&window, &bar, &tabs, current, !panel.is_empty());
+                if let Some(view) = downloads_popup.as_ref() { raise(view); }
                 return;
             }
             // F11 con el foco fuera de cualquier WebView2.
@@ -1753,9 +1807,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let _ = bar.evaluate_script("window.protonPopupClosed()");
                 }
-                Msg::DownloadsPopupLostFocus => {
-                    downloads_popup.take();
-                    let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                Msg::DownloadsPopupDismiss => {
+                    if downloads_popup.take().is_some() {
+                        downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                        let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                    }
                     return;
                 }
                 Msg::DownloadsPopupReady => {}
@@ -1839,11 +1895,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         "downloads-popup-open" => {
+                            downloads_popup_active.store(true, std::sync::atomic::Ordering::SeqCst);
                             let bounds = downloads_popup_bounds(&window, argument);
                             if let Some(view) = downloads_popup.as_ref() {
                                 let _ = view.set_bounds(bounds);
                                 let _ = view.set_visible(true);
                                 let _ = view.focus();
+                                raise(view);
                             } else {
                                 let popup_html = {
                                     let prefs = preferences.borrow();
@@ -1868,32 +1926,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     .build_as_child(&window)
                                 {
                                     Ok(view) => {
-                                        let focus_proxy = downloads_popup_proxy.clone();
                                         let key_proxy = downloads_popup_proxy.clone();
-                                        // WebView2 puede emitir LostFocus al inicializar el controller,
-                                        // antes de que este desplegable haya recibido foco por primera vez.
-                                        // Solo permitimos cerrar por pérdida de foco después de un GotFocus real.
-                                        let popup_got_focus = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                                        let got_focus_state = popup_got_focus.clone();
                                         unsafe {
                                             let controller = view.controller();
-                                            let mut got_focus_token = Default::default();
-                                            let got_focus_handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
-                                                got_focus_state.store(true, std::sync::atomic::Ordering::SeqCst);
-                                                Ok(())
-                                            }));
-                                            let _ = controller.add_GotFocus(&got_focus_handler, &mut got_focus_token);
-
-                                            let lost_focus_state = popup_got_focus.clone();
-                                            let mut focus_token = Default::default();
-                                            let focus_handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
-                                                if lost_focus_state.load(std::sync::atomic::Ordering::SeqCst) {
-                                                    let _ = focus_proxy.send_event(Msg::DownloadsPopupLostFocus);
-                                                }
-                                                Ok(())
-                                            }));
-                                            let _ = controller.add_LostFocus(&focus_handler, &mut focus_token);
-
                                             let mut key_token = Default::default();
                                             let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                                                 let Some(args) = args else { return Ok(()) };
@@ -1905,7 +1940,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                                 }
                                                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
                                                     unsafe { args.SetHandled(true)?; }
-                                                    let _ = key_proxy.send_event(Msg::DownloadsPopupLostFocus);
+                                                    let _ = key_proxy.send_event(Msg::DownloadsPopupDismiss);
                                                 }
                                                 Ok(())
                                             }));
@@ -1915,9 +1950,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         if let Some(view) = downloads_popup.as_ref() {
                                             let _ = view.set_visible(true);
                                             let _ = view.focus();
+                                            raise(view);
                                         }
                                     }
                                     Err(error) => {
+                                        downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                                         let message = serde_json::to_string(&format!("No se pudo abrir el panel de descargas: {error}"))
                                             .unwrap_or_else(|_| "\"No se pudo abrir el panel de descargas\"".into());
                                         let _ = bar.evaluate_script(&format!("window.downloadsPopupError({message})"));
@@ -1929,16 +1966,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "downloads-popup-position" => {
                             if let Some(view) = downloads_popup.as_ref() {
                                 let _ = view.set_bounds(downloads_popup_bounds(&window, argument));
+                                let _ = view.set_visible(true);
+                                raise(view);
                             }
                             return;
                         }
                         "downloads-popup-close" => {
                             downloads_popup.take();
+                            downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                             let _ = bar.evaluate_script("window.downloadsPopupClosed()");
                             return;
                         }
                         "downloads-popup-manager" => {
                             downloads_popup.take();
+                            downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                             let _ = bar.evaluate_script("window.downloadsPopupClosed()");
                             panel = "downloads".into();
                             layout_changed = true;
@@ -2367,6 +2408,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         // Cambio de pestaña: se suspende la anterior y se restaura o crea la nueva.
         let tab_changed = tabs[current].id != previous_id;
+        if tab_changed && downloads_popup.take().is_some() {
+            downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+        }
         if tab_changed {
             clock = clock.saturating_add(1);
             if let Some(previous) = tabs.iter_mut().find(|tab| tab.id == previous_id) {
@@ -2437,6 +2482,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "accent": &preferences.accent,
             }).to_string();
             let _ = view.evaluate_script(&format!("window.updateDownloadsPopup({popup_payload})"));
+            raise(view);
         }
         count_refresh_pending = false;
         last_shield_refresh = Instant::now();
@@ -2454,6 +2500,29 @@ mod stabilization_tests {
 
     fn tab(id: u32) -> Tab {
         Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), view: None, used: id as u64 }
+    }
+
+    #[test]
+    fn downloads_popup_geometry_stays_inside_client_area_at_common_windows_scales() {
+        for scale in [1.0_f64, 1.25, 1.5] {
+            let physical = tao::dpi::PhysicalSize::new((1920.0 * scale) as u32, (1080.0 * scale) as u32);
+            let logical_size: LogicalSize<f64> = physical.to_logical(scale);
+            let (x, y, width, height) = downloads_popup_geometry(logical_size, 1880.0, 1040.0);
+            assert!(x >= 0.0 && y >= 0.0);
+            assert!(width > 0.0 && height > 0.0);
+            assert!(x + width <= logical_size.width + 0.01);
+            assert!(y + height <= logical_size.height + 0.01);
+        }
+    }
+
+    #[test]
+    fn downloads_popup_geometry_adapts_to_small_windows_without_overflow() {
+        let logical_size = LogicalSize::new(320.0, 180.0);
+        let (x, y, width, height) = downloads_popup_geometry(logical_size, 500.0, 500.0);
+        assert!(x >= 0.0 && y >= 0.0);
+        assert!(width > 0.0 && height > 0.0);
+        assert!(x + width <= logical_size.width + 0.01);
+        assert!(y + height <= logical_size.height + 0.01);
     }
 
     #[test]
