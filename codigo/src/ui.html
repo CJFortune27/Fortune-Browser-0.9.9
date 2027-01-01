@@ -161,12 +161,26 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     .entry-search{flex:1 1 190px;min-width:140px;max-width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--text);font:inherit;font-size:12px}
     .entry-day{padding:8px 2px 5px;color:var(--muted);font-size:11px;font-weight:700;text-transform:capitalize;border-bottom:1px solid var(--line);margin:3px 0 5px}
     .entry-row[hidden],.entry-day[hidden]{display:none}
+
+#tabContextMenu{position:fixed;z-index:9000;min-width:184px;padding:5px;display:flex;flex-direction:column;gap:3px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 12px 30px rgba(0,0,0,.34)}
+#tabContextMenu[hidden]{display:none}
+#tabContextMenu button{width:100%;min-height:30px;text-align:left;justify-content:flex-start;background:transparent;border-color:transparent;color:var(--text);font-size:12px}
+#tabContextMenu button:hover{background:var(--surface2);border-color:var(--line);color:var(--text)}
+.tab.pinned{min-width:62px;max-width:78px;padding-left:6px}
+.tab.pinned .tab-title{max-width:42px}
 </style>
 </head>
 <body data-theme="wine">
   <div id="topline">
     <div id="tablist"></div>
-    <button class="icon-button" onclick="s('new')" title="Nueva pestaña" aria-label="Nueva pestaña"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <div id="tabContextMenu" role="menu" hidden>
+      <button role="menuitem" data-action="duplicate">Duplicar pestaña</button>
+      <button role="menuitem" data-action="pin">Fijar pestaña</button>
+      <button role="menuitem" data-action="close-others">Cerrar las demás</button>
+      <button role="menuitem" data-action="reopen">Reabrir cerrada</button>
+      <button role="menuitem" data-action="close">Cerrar pestaña</button>
+    </div>
+    <button class="icon-button" onclick="s('new') title="Nueva pestaña" aria-label="Nueva pestaña"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     <button class="icon-button" onclick="s('bookmark-add')" title="Guardar marcador" aria-label="Guardar marcador"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
     <button class="icon-button" onclick="s('panel bookmarks')" title="Marcadores" aria-label="Marcadores"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4V4Z"/></svg></button>
     <button class="icon-button" onclick="s('panel history')" title="Historial" aria-label="Historial"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
@@ -764,15 +778,19 @@ function renderTabs(items,current){
       chip.addEventListener('pointerup',endTabDrag);
       chip.addEventListener('pointercancel',cancelTabDrag);
       chip.addEventListener('lostpointercapture',event=>{if(tabPointerDrag&&event.pointerId===tabPointerDrag.pointerId)clearTabDragState()});
+      chip.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();s('close',String(tab.id));}});
+      chip.addEventListener('contextmenu',event=>{event.preventDefault();showTabContextMenu(event,tab.id,!!tab.pinned);});
       chip.append(title,close);c={chip,title,close};chips.set(tab.id,c);
       chip.classList.add('tab','enter');chip.addEventListener('animationend',()=>chip.classList.remove('enter'),{once:true});
     }
     c.chip.dataset.tabId=String(tab.id);
     c.chip.classList.add('tab');c.chip.classList.toggle('active',index===current);
+    c.chip.classList.toggle('pinned',!!tab.pinned);
     c.title.setAttribute('aria-label','Cambiar a '+(tab.title||'Nueva pestaña'));
     c.title.onclick=()=>{if(Date.now()<ignoreTabClickUntil)return;s('tab',String(index))};
     const title=tab.title||'Nueva pestaña';
-    if(c.title.textContent!==title)c.title.textContent=title;
+    const visibleTitle=(tab.pinned?'📌 ':'')+title;
+    if(c.title.textContent!==visibleTitle)c.title.textContent=visibleTitle;
     c.title.title=tab.title||tab.url||'Nueva pestaña';
     c.title.classList.toggle('busy',busy.includes(tab.id));
     c.close.hidden=items.length<2;
@@ -800,6 +818,31 @@ function renderTabs(items,current){
   }
   lastActiveTabId=activeId;
 }
+
+let contextTabId=null,contextTabPinned=false;
+const tabContextMenu=document.getElementById('tabContextMenu');
+function closeTabContextMenu(){if(tabContextMenu){tabContextMenu.hidden=true;contextTabId=null;}}
+function showTabContextMenu(event,id,pinned){
+  if(!tabContextMenu)return;
+  contextTabId=id;contextTabPinned=pinned;
+  tabContextMenu.querySelector('[data-action="pin"]').textContent=pinned?'Desfijar pestaña':'Fijar pestaña';
+  tabContextMenu.hidden=false;
+  const width=tabContextMenu.offsetWidth||190,height=tabContextMenu.offsetHeight||180;
+  tabContextMenu.style.left=Math.max(8,Math.min(event.clientX,window.innerWidth-width-8))+'px';
+  tabContextMenu.style.top=Math.max(8,Math.min(event.clientY,window.innerHeight-height-8))+'px';
+}
+tabContextMenu?.addEventListener('click',event=>{
+  const button=event.target.closest('[data-action]');if(!button||contextTabId===null)return;
+  const id=contextTabId,action=button.dataset.action;closeTabContextMenu();
+  if(action==='duplicate')s('tab-duplicate',String(id));
+  else if(action==='pin')s('tab-pin',String(id));
+  else if(action==='close-others')s('tab-close-others',String(id));
+  else if(action==='reopen')s('reopen');
+  else if(action==='close')s('close',String(id));
+});
+document.addEventListener('pointerdown',event=>{if(!tabContextMenu?.hidden&&!tabContextMenu.contains(event.target))closeTabContextMenu();},true);
+document.addEventListener('keydown',event=>{if(event.key==='Escape')closeTabContextMenu();});
+
 function renderActivity(entries){
   const box=document.getElementById('activity');box.replaceChildren();
   if(!entries||entries.length===0){const empty=document.createElement('div');empty.className='subtle';empty.textContent='Todavía no hay recursos bloqueados en esta navegación.';box.appendChild(empty);return}

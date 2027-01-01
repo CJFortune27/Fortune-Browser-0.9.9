@@ -84,21 +84,22 @@ fn save_window_state(window: &tao::window::Window, data_dir: &Path) {
     if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=atomic_write(&data_dir.join("window-state.json"),&bytes);}
 }
 
-fn load_session(dir:&Path)->(Vec<(String,String)>,usize){
+fn load_session(dir:&Path)->(Vec<(String,String,bool)>,usize){
     let Ok(raw)=fs::read_to_string(dir.join("session.json"))else{return(Vec::new(),0)};
     let Ok(v)=serde_json::from_str::<serde_json::Value>(&raw)else{return(Vec::new(),0)};
     let tabs=v.get("tabs").and_then(|v|v.as_array()).into_iter().flatten().filter_map(|item|{
         let url=item.get("url")?.as_str()?.to_string();
         if url!=NEW_TAB_URL&&!(url.starts_with("http://")||url.starts_with("https://")){return None}
         let title=item.get("title").and_then(|v|v.as_str()).unwrap_or("Nueva pestaña").chars().take(240).collect();
-        Some((url,title))
+        let pinned=item.get("pinned").and_then(|v|v.as_bool()).unwrap_or(false);
+        Some((url,title,pinned))
     }).take(64).collect::<Vec<_>>();
     if tabs.is_empty(){return(Vec::new(),0)}
     let current=(v.get("current").and_then(|v|v.as_u64()).unwrap_or(0) as usize).min(tabs.len()-1);
     (tabs,current)
 }
 fn save_session(dir:&Path,tabs:&[Tab],current:usize){
-    let value=serde_json::json!({"version":1,"current":current.min(tabs.len().saturating_sub(1)),"tabs":tabs.iter().map(|t|serde_json::json!({"url":t.url,"title":t.title})).collect::<Vec<_>>()});
+    let value=serde_json::json!({"version":1,"current":current.min(tabs.len().saturating_sub(1)),"tabs":tabs.iter().map(|t|serde_json::json!({"url":t.url,"title":t.title,"pinned":t.pinned})).collect::<Vec<_>>()});
     if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=atomic_write(&dir.join("session.json"),&bytes);}
 }
 fn browser_shortcut_command(key:u32,control:bool,shift:bool)->Option<String>{
@@ -553,6 +554,7 @@ struct Tab {
     id: u32,
     url: String,
     title: String,
+    pinned: bool,
     view: Option<WebView>,
     used: u64,
 }
@@ -560,6 +562,8 @@ struct Tab {
 fn reorder_tabs(tabs: &mut Vec<Tab>, current: &mut usize, from_id: u32, target_id: u32, after: bool) -> bool {
     if from_id == target_id { return false; }
     let Some(from_index) = tabs.iter().position(|tab| tab.id == from_id) else { return false; };
+    let Some(target_index_before) = tabs.iter().position(|tab| tab.id == target_id) else { return false; };
+    if tabs[from_index].pinned != tabs[target_index_before].pinned { return false; }
     let Some(active_id) = tabs.get(*current).map(|tab| tab.id) else { return false; };
     let moving = tabs.remove(from_index);
     let Some(target_index) = tabs.iter().position(|tab| tab.id == target_id) else {
@@ -1462,6 +1466,7 @@ fn tab_record(tab: &Tab) -> serde_json::Value {
         "id": tab.id,
         "title": &tab.title,
         "url": &tab.url,
+        "pinned": tab.pinned,
     })
 }
 
@@ -1667,7 +1672,7 @@ fn start_native_find(
         find.add_MatchCountChanged(&count_handler,&mut count_token).ok()?;
         if let Err(error)=find.add_ActiveMatchIndexChanged(&index_handler,&mut index_token) {
             let _=find.remove_MatchCountChanged(count_token);
-            return Err(error).ok().map(|_|unreachable!());
+            let _=error; return None;
         }
         let start_proxy=proxy;
         let start_find=find.clone();
@@ -1925,7 +1930,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut tabs = if restored.0.is_empty() {
         vec![Tab{id:0,url:home.clone(),title:"Nueva pestaña".into(),view:None,used:0}]
     } else {
-        restored.0.into_iter().enumerate().map(|(i,(url,title))|Tab{id:i as u32,url,title,view:None,used:0}).collect::<Vec<_>>()
+        restored.0.into_iter().enumerate().map(|(i,(url,title,pinned))|Tab{id:i as u32,url,title,pinned,view:None,used:0}).collect::<Vec<_>>()
     };
     let mut current=restored.1.min(tabs.len().saturating_sub(1));
     let mut next_id=tabs.iter().map(|t|t.id).max().unwrap_or(0).saturating_add(1);
@@ -1935,7 +1940,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             tabs[0].url=url;
         } else {
             let id=next_id;next_id=next_id.saturating_add(1);
-            tabs.push(Tab{id,url,title:"Nueva pestaña".into(),view:None,used:0});
+            tabs.push(Tab{id,url,title:"Nueva pestaña".into(),pinned:false,view:None,used:0});
         }
     }
     if has_startup_urls&&!tabs.is_empty(){current=tabs.len()-1;}
@@ -2680,10 +2685,49 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "new" => {
                             let id=next_id;next_id=next_id.saturating_add(1);let home=search_home(&preferences.borrow().search).to_string();
-                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
+                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),pinned:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
                         }
                         "reopen" => {
-                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
+                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,pinned:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
+                        }
+                        "tab-duplicate" => {
+                            if let Ok(source_id)=argument.parse::<u32>() {
+                                if let Some(source)=tabs.iter().find(|tab|tab.id==source_id) {
+                                    let url=source.url.clone();let title=source.title.clone();
+                                    let id=next_id;next_id=next_id.saturating_add(1);
+                                    tabs.push(Tab{id,url,title,pinned:false,view:None,used:0});
+                                    current=tabs.len()-1;panel.clear();layout_changed=true;
+                                }
+                            }
+                        }
+                        "tab-pin" => {
+                            if let Ok(id)=argument.parse::<u32>() {
+                                if let Some(tab)=tabs.iter_mut().find(|tab|tab.id==id) {
+                                    tab.pinned=!tab.pinned;
+                                    panel.clear();layout_changed=true;
+                                }
+                            }
+                        }
+                        "tab-close-others" => {
+                            if let Ok(keep_id)=argument.parse::<u32>() {
+                                if tabs.iter().any(|tab|tab.id==keep_id) {
+                                    for index in (0..tabs.len()).rev() {
+                                        if tabs[index].id==keep_id {continue}
+                                        let mut removed=tabs.remove(index);
+                                        let id=removed.id;
+                                        if let Ok(mut shield)=state.try_borrow_mut(){shield.remove_page(id);}
+                                        cosmetic_probe_at.remove(&id);committed_urls.remove(&id);
+                                        if let Some((find,a,b))=find_sessions.remove(&id){stop_find_session(&find,(a,b));}
+                                        closed_tabs.push((removed.url.clone(),removed.title.clone()));
+                                        if downloads.borrow().has_active_for_tab(id) {
+                                            if let Some(view)=removed.view.take(){mute_and_pause_media(&view);let _=view.set_visible(false);detached_download_tabs.push((id,view));}
+                                        }
+                                    }
+                                    if closed_tabs.len()>32{let excess=closed_tabs.len()-32;closed_tabs.drain(0..excess);}
+                                    current=tabs.iter().position(|tab|tab.id==keep_id).unwrap_or(0);
+                                    panel.clear();layout_changed=true;
+                                }
+                            }
                         }
                         "focus-address" => {let _=bar.evaluate_script("(()=>{const input=document.getElementById('address');input?.focus();input?.select()})()");return;}
                         "tab-next" => {if !tabs.is_empty(){current=(current+1)%tabs.len();panel.clear();layout_changed=true;}}
@@ -3009,7 +3053,7 @@ mod stabilization_tests {
     }
 
     fn tab(id: u32) -> Tab {
-        Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), view: None, used: id as u64 }
+        Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), pinned:false, view: None, used: id as u64 }
     }
 
     #[test]
