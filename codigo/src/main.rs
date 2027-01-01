@@ -13,7 +13,7 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
 use windows_core::{Interface, PCWSTR, PWSTR};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
@@ -502,6 +502,7 @@ enum Msg {
     ProtonLostFocus,
     Ui(String),
     Url(u32, String),
+    SourceUrl(u32, String),
     Title(u32, String),
     Loaded(u32, String),
     Open(String),
@@ -1079,6 +1080,46 @@ fn search_url(search: &str, query: &str) -> String {
     format!("{template}{encoded}")
 }
 
+// WebView2 expone SourceChanged para cambios de Source y HistoryChanged
+// para cambios del historial, incluidos los provocados por la History API.
+// No se habilita ningún puente de mensajes desde la página hacia comandos nativos.
+fn attach_source_tracking(view: &WebView, tab_id: u32, proxy: tao::event_loop::EventLoopProxy<Msg>) {
+    let core = view.webview();
+    unsafe {
+        if let Ok(versioned) = core.cast::<ICoreWebView2_6>() {
+            let source_proxy = proxy.clone();
+            let source_handler = SourceChangedEventHandler::create(Box::new(move |sender, _args| {
+                if let Some(sender) = sender {
+                    let mut source = PWSTR::null();
+                    sender.Source(&mut source)?;
+                    let url = unsafe { webview2_com::take_pwstr(source) };
+                    if !url.is_empty() && url != "about:blank" {
+                        let _ = source_proxy.send_event(Msg::SourceUrl(tab_id, url));
+                    }
+                }
+                Ok(())
+            }));
+            let mut token = 0;
+            let _ = versioned.add_SourceChanged(&source_handler, &mut token);
+
+            let history_proxy = proxy;
+            let history_handler = HistoryChangedEventHandler::create(Box::new(move |sender, _args| {
+                if let Some(sender) = sender {
+                    let mut source = PWSTR::null();
+                    sender.Source(&mut source)?;
+                    let url = unsafe { webview2_com::take_pwstr(source) };
+                    if !url.is_empty() && url != "about:blank" {
+                        let _ = history_proxy.send_event(Msg::SourceUrl(tab_id, url));
+                    }
+                }
+                Ok(())
+            }));
+            let mut history_token = 0;
+            let _ = versioned.add_HistoryChanged(&history_handler, &mut history_token);
+        }
+    }
+}
+
 fn to_url(input: &str, prefs: &Preferences) -> String {
     let value = input.trim();
     if value.starts_with("http://") || value.starts_with("https://") {
@@ -1375,6 +1416,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
         win::attach(&page, id, p_open)?;
+        attach_source_tracking(&page, id, proxy.clone());
         let progress_proxy = proxy.clone();
         let progress_changed: Rc<dyn Fn()> = Rc::new(move || {
             let _ = progress_proxy.send_event(Msg::DownloadsChanged);
@@ -1492,6 +1534,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     loading.insert(id);
                     if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
                         tab.url = url;
+                    }
+                }
+                Msg::SourceUrl(id, url) => {
+                    if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
+                        if tab.url != url {
+                            tab.url = url.clone();
+                            if let Ok(mut data) = browser_data.try_borrow_mut() {
+                                data.visit(&url, &tab.title);
+                            }
+                        }
                     }
                 }
                 Msg::Title(id, title) => {
