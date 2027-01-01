@@ -1050,9 +1050,13 @@ fn to_url(input: &str, prefs: &Preferences) -> String {
         value.to_string()
     } else if value.starts_with("about:") {
         value.to_string()
-    } else if !value.chars().any(char::is_whitespace)
-        && (value == "localhost" || value.contains('.') || value.starts_with("127.0.0.1"))
+    } else if value == "localhost"
+        || value.starts_with("localhost:")
+        || value == "127.0.0.1"
+        || value.starts_with("127.0.0.1:")
     {
+        format!("http://{value}")
+    } else if !value.chars().any(char::is_whitespace) && value.contains('.') {
         format!("https://{value}")
     } else {
         search_url(&prefs.search, value)
