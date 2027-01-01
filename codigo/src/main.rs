@@ -985,12 +985,11 @@ fn attach_download_progress(
     view: &ICoreWebView2,
     store: Rc<RefCell<DownloadStore>>,
     tab_id: u32,
-    changed: Rc<dyn Fn()>,
+    proxy: tao::event_loop::EventLoopProxy<Msg>,
 ) -> windows_core::Result<()> {
     unsafe {
         let view4 = view.cast::<ICoreWebView2_4>()?;
         let progress_store = store.clone();
-        let progress_changed = changed.clone();
         let starting = DownloadStartingEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let operation = unsafe { args.DownloadOperation()? };
@@ -1009,8 +1008,10 @@ fn attach_download_progress(
             if let Ok(mut store) = progress_store.try_borrow_mut() {
                 store.register_operation(download_id, operation.clone());
             }
-            let bytes_store = progress_store.clone();
-            let bytes_changed = progress_changed.clone();
+
+            // Los callbacks COM solo envían datos al event loop. No capturan el
+            // DownloadStore para evitar ciclos de referencias con la operación.
+            let bytes_proxy = proxy.clone();
             let bytes_handler = BytesReceivedChangedEventHandler::create(Box::new(move |sender, _| {
                 if let Some(operation) = sender {
                     let mut received = 0i64;
@@ -1019,15 +1020,49 @@ fn attach_download_progress(
                         operation.BytesReceived(&mut received)?;
                         operation.TotalBytesToReceive(&mut total)?;
                     }
-                    if let Ok(mut store) = bytes_store.try_borrow_mut() {
-                        store.update_progress(download_id, received.max(0) as u64, total.max(0) as u64);
-                    }
-                    bytes_changed();
+                    let _ = bytes_proxy.send_event(Msg::DownloadProgress(
+                        download_id, received.max(0) as u64, total.max(0) as u64
+                    ));
                 }
                 Ok(())
             }));
-            let mut token = 0i64;
-            unsafe { operation.add_BytesReceivedChanged(&bytes_handler, &mut token)?; }
+            let mut bytes_token = 0i64;
+            unsafe { operation.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token)?; }
+
+            let state_proxy = proxy.clone();
+            let state_handler = StateChangedEventHandler::create(Box::new(move |sender, _| {
+                let Some(operation) = sender else { return Ok(()) };
+                let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                unsafe { operation.State(&mut state)?; }
+                let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+                if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                    unsafe { operation.InterruptReason(&mut reason)?; }
+                }
+                if let Some(status) = download_status_from_webview_state(state, reason) {
+                    let mut path = PWSTR::null();
+                    let mut received = 0i64;
+                    let mut total = 0i64;
+                    let mut can_resume = BOOL(0);
+                    unsafe {
+                        let _ = operation.ResultFilePath(&mut path);
+                        let _ = operation.BytesReceived(&mut received);
+                        let _ = operation.TotalBytesToReceive(&mut total);
+                        if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                            let _ = operation.CanResume(&mut can_resume);
+                        }
+                    }
+                    let path = unsafe { webview2_com::take_pwstr(path) };
+                    let path = if path.is_empty() { None } else { Some(PathBuf::from(path)) };
+                    let can_resume = status == "Pausada" || can_resume.as_bool();
+                    let _ = state_proxy.send_event(Msg::DownloadStateChanged(
+                        download_id, status.to_string(), path,
+                        received.max(0) as u64, total.max(0) as u64, can_resume
+                    ));
+                }
+                Ok(())
+            }));
+            let mut state_token = 0i64;
+            unsafe { operation.add_StateChanged(&state_handler, &mut state_token)?; }
             Ok(())
         }));
         let mut token = 0i64;
@@ -1035,10 +1070,42 @@ fn attach_download_progress(
     }
 }
 
+fn download_status_from_webview_state(
+    state: COREWEBVIEW2_DOWNLOAD_STATE,
+    reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+) -> Option<&'static str> {
+    if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+        Some("En curso")
+    } else if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+        Some("Completada")
+    } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+        if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
+            Some("Pausada")
+        } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+            Some("Cancelada")
+        } else {
+            Some("Interrumpida")
+        }
+    } else {
+        None
+    }
+}
+
+fn mute_and_pause_media(view: &WebView) {
+    unsafe {
+        if let Ok(core8) = view.webview().cast::<ICoreWebView2_8>() {
+            let _ = core8.SetIsMuted(true);
+        }
+    }
+    let _ = view.evaluate_script("(()=>{document.querySelectorAll('audio,video').forEach(m=>{try{m.pause();m.muted=true}catch(_){}})})()");
+}
+
 fn download_toast_script(message: &str, failed: bool) -> String {
     let message = serde_json::to_string(message).unwrap_or_else(|_| "\\\"Descarga\\\"".into());
     let border = if failed { "#d65b5b" } else { "#7b8798" };
-    format!(r#"(()=>{{const id='__fortune_download_toast';let host=document.getElementById(id);if(!host){{host=document.createElement('div');host.id=id;host.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none';document.documentElement.appendChild(host);host.attachShadow({{mode:'open'}})}}const root=host.shadowRoot;const item=document.createElement('div');item.textContent={message};item.style.cssText='font:13px Segoe UI, sans-serif;color:#f5f5f5;background:rgba(28,30,36,.96);border:1px solid {border};border-radius:9px;padding:10px 14px;box-shadow:0 5px 22px rgba(0,0,0,.35);margin-bottom:7px;max-width:340px;opacity:0;transform:translateY(-5px);transition:opacity .16s,transform .16s';root.appendChild(item);requestAnimationFrame(()=>{{item.style.opacity='1';item.style.transform='translateY(0)'}});setTimeout(()=>{{item.style.opacity='0';item.style.transform='translateY(-5px)';setTimeout(()=>item.remove(),180)}},3600)}})()"#)
+    // Popover entra en el top layer del documento y puede superponerse al
+    // elemento <video> que está en fullscreen, a diferencia de un z-index normal.
+    format!(r#"(()=>{{const id='__fortune_download_toast';let host=document.getElementById(id);if(!host){{host=document.createElement('div');host.id=id;host.setAttribute('popover','manual');host.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none;border:0;padding:0;margin:0;background:transparent;overflow:visible';document.documentElement.appendChild(host);host.attachShadow({{mode:'open'}});try{{host.showPopover()}}catch(_){}}}const root=host.shadowRoot;const item=document.createElement('div');item.textContent={message};item.style.cssText='font:13px Segoe UI, sans-serif;color:#f5f5f5;background:rgba(28,30,36,.96);border:1px solid {border};border-radius:9px;padding:10px 14px;box-shadow:0 5px 22px rgba(0,0,0,.35);margin-bottom:7px;max-width:340px;opacity:0;transform:translateY(-5px);transition:opacity .16s,transform .16s';root.appendChild(item);requestAnimationFrame(()=>{{item.style.opacity='1';item.style.transform='translateY(0)'}});setTimeout(()=>{{item.style.opacity='0';item.style.transform='translateY(-5px)';setTimeout(()=>item.remove(),180)}},3600)}})()"#)
 }
 
 fn open_downloads_folder(downloads_dir: &Path) {
