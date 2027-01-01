@@ -1870,11 +1870,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     Ok(view) => {
                                         let focus_proxy = downloads_popup_proxy.clone();
                                         let key_proxy = downloads_popup_proxy.clone();
+                                        // WebView2 puede emitir LostFocus al inicializar el controller,
+                                        // antes de que este desplegable haya recibido foco por primera vez.
+                                        // Solo permitimos cerrar por pérdida de foco después de un GotFocus real.
+                                        let popup_got_focus = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                        let got_focus_state = popup_got_focus.clone();
                                         unsafe {
                                             let controller = view.controller();
+                                            let mut got_focus_token = Default::default();
+                                            let got_focus_handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
+                                                got_focus_state.store(true, std::sync::atomic::Ordering::SeqCst);
+                                                Ok(())
+                                            }));
+                                            let _ = controller.add_GotFocus(&got_focus_handler, &mut got_focus_token);
+
+                                            let lost_focus_state = popup_got_focus.clone();
                                             let mut focus_token = Default::default();
                                             let focus_handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
-                                                let _ = focus_proxy.send_event(Msg::DownloadsPopupLostFocus);
+                                                if lost_focus_state.load(std::sync::atomic::Ordering::SeqCst) {
+                                                    let _ = focus_proxy.send_event(Msg::DownloadsPopupLostFocus);
+                                                }
                                                 Ok(())
                                             }));
                                             let _ = controller.add_LostFocus(&focus_handler, &mut focus_token);
