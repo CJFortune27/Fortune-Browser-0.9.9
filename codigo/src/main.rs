@@ -1460,6 +1460,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let page_downloads_popup_active = downloads_popup_active.clone();
     let proton_popup_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let page_proton_popup_active = proton_popup_active.clone();
+    let shield_panel_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let page_shield_panel_active = shield_panel_active.clone();
     let shared_state = state.clone();
     let shared_downloads = downloads.clone();
     let shared_preferences = preferences.clone();
@@ -1481,6 +1483,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let page_escape_proxy = proxy.clone();
         let page_popup_active = page_downloads_popup_active.clone();
         let page_proton_active = page_proton_popup_active.clone();
+        let page_shield_active = page_shield_panel_active.clone();
         let nav_state = shared_state.clone();
         let download_store_start = shared_downloads.clone();
         let is_new_tab = url == NEW_TAB_URL;
@@ -1497,6 +1500,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if request.into_body() == "downloads-page-pointerdown" {
                     let _ = page_pointer_proxy.send_event(Msg::DownloadsPopupDismiss);
                     let _ = page_pointer_proxy.send_event(Msg::ProtonDismiss);
+                    if page_shield_active.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = page_pointer_proxy.send_event(Msg::Ui("panel-page-dismiss".into()));
+                    }
                 }
             });
         if is_new_tab {
@@ -1540,6 +1546,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let controller = page.controller();
             let download_popup_active = page_popup_active.clone();
             let proton_active = page_proton_active.clone();
+            let shield_active = page_shield_panel_active.clone();
             let mut escape_token = Default::default();
             let escape_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -1552,10 +1559,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
                     let close_downloads = download_popup_active.load(std::sync::atomic::Ordering::SeqCst);
                     let close_proton = proton_active.load(std::sync::atomic::Ordering::SeqCst);
-                    if close_downloads || close_proton {
+                    let close_shield = shield_active.load(std::sync::atomic::Ordering::SeqCst);
+                    if close_downloads || close_proton || close_shield {
                         unsafe { args.SetHandled(true)?; }
                         if close_downloads { let _ = page_escape_proxy.send_event(Msg::DownloadsPopupDismiss); }
                         if close_proton { let _ = page_escape_proxy.send_event(Msg::ProtonDismiss); }
+                        if close_shield { let _ = page_escape_proxy.send_event(Msg::Ui("panel-page-dismiss".into())); }
                     }
                 }
                 Ok(())
@@ -2094,6 +2103,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             find_query.clear();
                         }
+                        "panel-page-dismiss" => {
+                            if panel == "shield" {
+                                panel.clear();
+                                layout_changed = true;
+                            }
+                        }
                         "panel" => {
                             let requested = argument.trim();
                             // Abrir el gestor completo sustituye al desplegable rápido.
@@ -2422,6 +2437,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         _ => {}
                     }
 
+                    shield_panel_active.store(panel == "shield", std::sync::atomic::Ordering::SeqCst);
                     if layout_changed {
                         update_bounds(&window, &bar, &tabs, current, !panel.is_empty());
                     }
@@ -2432,6 +2448,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         // Cambio de pestaña: se suspende la anterior y se restaura o crea la nueva.
         let tab_changed = tabs[current].id != previous_id;
+        if tab_changed && panel == "shield" {
+            panel.clear();
+            shield_panel_active.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         if tab_changed && downloads_popup.take().is_some() {
             downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
             let _ = bar.evaluate_script("window.downloadsPopupClosed()");

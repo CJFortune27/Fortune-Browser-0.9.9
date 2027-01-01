@@ -47,9 +47,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 .profile-button img{width:100%;height:100%;object-fit:cover}
 #address::placeholder{color:var(--muted)}
 #lock{color:var(--good);padding:0 3px;font-size:13px}
-#shieldButton{border-color:var(--line);min-width:77px}
-#shieldButton.enabled{background:var(--surface2)}
+#shieldButton{border-color:var(--line);min-width:77px;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}
+#shieldButton.enabled{background:var(--surface2);color:var(--good)}
 #shieldButton.disabled{color:var(--danger)}
+#shieldButton.panel-open{border-color:var(--accent2);background:color-mix(in srgb,var(--accent2) 12%,var(--surface2));box-shadow:0 0 0 2px color-mix(in srgb,var(--accent2) 12%,transparent)}
+#shieldButton #shieldMini{min-width:13px;text-align:center;font-size:10px;font-variant-numeric:tabular-nums}
 #panel-wrap{padding:0 8px 8px;height:226px;position:relative;z-index:30}
 .panel{height:100%;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:10px 12px;overflow:auto;box-shadow:0 5px 16px rgba(0,0,0,.14)}
 .panel.hidden{display:none}
@@ -64,8 +66,18 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 .shield-tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:7px 0 9px}
 .primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .secondary{background:var(--surface2);border-color:var(--line)}
-.status{font-size:11px;color:var(--good)}
-.status.off{color:var(--danger)}
+.status{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid color-mix(in srgb,var(--good) 28%,var(--line));border-radius:20px;background:color-mix(in srgb,var(--good) 8%,var(--surface2));font-size:10px;color:var(--good);white-space:nowrap}
+.status::before{content:"";width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 13%,transparent)}
+.status.off{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 30%,var(--line));background:color-mix(in srgb,var(--danger) 8%,var(--surface2))}
+.status.paused{color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 34%,var(--line));background:color-mix(in srgb,var(--accent2) 9%,var(--surface2))}
+#shieldPanel:not(.hidden){animation:panel-settle .18s ease-out}
+#shieldPanel .stat:first-child{border-color:color-mix(in srgb,var(--accent2) 38%,var(--line));background:color-mix(in srgb,var(--accent2) 7%,var(--surface2))}
+#shieldPanel .stat strong{letter-spacing:-.02em}
+#shieldPanel #activity{overscroll-behavior:contain;scrollbar-width:thin}
+#shieldPanel .activity-row{border:1px solid color-mix(in srgb,var(--line) 75%,transparent);transition:border-color .14s ease,background .14s ease}
+#shieldPanel .activity-row:hover{border-color:color-mix(in srgb,var(--accent2) 35%,var(--line));background:color-mix(in srgb,var(--accent2) 5%,var(--surface2))}
+#shieldPanel .activity-kind{min-width:76px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 6px;border:1px solid var(--line);border-radius:5px;background:var(--surface);text-align:center}
+#shieldPanel .list-pill{background:color-mix(in srgb,var(--surface2) 82%,transparent)}
 .list-line{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0 8px}
 .list-pill{font-size:10px;color:var(--muted);padding:3px 7px;border-radius:20px;border:1px solid var(--line);background:var(--surface2)}
 .activity-title{font-size:11px;font-weight:650;margin:7px 0 5px}
@@ -164,7 +176,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     <button class="icon-button" id="downloadsButton" title="Descargas" aria-label="Descargas" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M5 18v2h14v-2"/></svg><span id="downloadBadge" hidden></span></button>
     <button class="icon-button" id="vpnBtn" title="Abrir Proton VPN" aria-label="Abrir Proton VPN" aria-expanded="false" onclick="toggleProtonPopup()">VPN</button>
     <button class="icon-button" onclick="waToggle()" title="WhatsApp"><svg width="17" height="17" fill="#25D366" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg><span id="waBadge"></span></button>
-    <button id="shieldButton" onclick="s('panel shield')" title="Ver actividad del bloqueador" aria-label="Protección de Fortune"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg> <span id="shieldMini">0</span></button>
+    <button id="shieldButton" onclick="s('panel shield')" title="Ver actividad del bloqueador" aria-label="Protección de Fortune" aria-expanded="false" aria-controls="shieldPanel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg> <span id="shieldMini">0</span></button>
   </div>
   <div id="downloadToast" aria-live="polite" aria-atomic="true"></div>
   <div id="panel-wrap">
@@ -181,10 +193,10 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
       </div>
       <div class="settings-note">Pulsa Enter para buscar y Shift + Enter para volver a la coincidencia anterior.</div>
     </section>
-    <section id="shieldPanel" class="panel hidden">
+    <section id="shieldPanel" class="panel hidden" role="region" aria-label="Actividad del bloqueador" aria-hidden="true">
       <div class="panel-head">
         <div><div class="panel-title">Protección de Fortune</div><div id="shieldHost" class="subtle">Actividad de esta página</div></div>
-        <button class="close-panel" onclick="s('panel')" title="Cerrar">×</button>
+        <button class="close-panel" onclick="s('panel')" title="Cerrar" aria-label="Cerrar actividad del bloqueador">×</button>
       </div>
       <div class="stats">
         <div class="stat"><strong id="blockedCount">0</strong><span>Bloqueados en esta página</span></div>
@@ -324,6 +336,13 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
 <script src="/theme.js"></script>
 <script>
 const s=(command,args='')=>ipc.postMessage(args ? command+' '+args : command);
+const shieldPanelElement=document.getElementById('shieldPanel');
+const shieldButtonElement=document.getElementById('shieldButton');
+document.addEventListener('pointerdown',event=>{
+  if(shieldPanelElement.classList.contains('hidden'))return;
+  if(shieldPanelElement.contains(event.target)||shieldButtonElement.contains(event.target))return;
+  s('panel');
+},true);
 let protonPopupOpen=false;
 const vpnButton=document.getElementById('vpnBtn');
 function protonPopupArgs(){
@@ -562,7 +581,15 @@ address.addEventListener('focus',()=>{address.select();requestSuggestions('')});
 address.addEventListener('input',()=>requestSuggestions(address.value));
 document.addEventListener('pointerdown',event=>{if(!document.getElementById('addressWrap').contains(event.target))hideSuggestions()});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){if(window.waDialogCancel?.()||window.waStatusClose?.()){e.preventDefault();return}if(window.waImageViewerOpen?.()){e.preventDefault();window.waCloseImageViewer?.();return}if(document.body.classList.contains('fs')){e.preventDefault();s('exitfs');return}if(!document.getElementById('findPanel').classList.contains('hidden')){e.preventDefault();s('find-clear');s('panel')}else{s('stop')}return}
+  if(e.key==='Escape'){
+    if(window.waDialogCancel?.()||window.waStatusClose?.()){e.preventDefault();return}
+    if(window.waImageViewerOpen?.()){e.preventDefault();window.waCloseImageViewer?.();return}
+    if(document.body.classList.contains('fs')){e.preventDefault();s('exitfs');return}
+    if(!shieldPanelElement.classList.contains('hidden')){e.preventDefault();e.stopPropagation();s('panel');return}
+    if(!document.getElementById('findPanel').classList.contains('hidden')){e.preventDefault();s('find-clear');s('panel')}
+    else{s('stop')}
+    return;
+  }
   if(e.altKey&&e.key==='ArrowLeft'){e.preventDefault();s('back');return}
   if(e.altKey&&e.key==='ArrowRight'){e.preventDefault();s('fwd');return}
   if(e.key==='F5'){e.preventDefault();s('reload');return}
@@ -869,10 +896,16 @@ function render(data){
   if(lock.textContent!==lockText)lock.textContent=lockText;if(lock.style.color!==lockColor)lock.style.color=lockColor;
 
   const shield=data.shield||{};
+  const shieldPanelOpen=panel==='shield';
+  shieldButtonElement.classList.toggle('panel-open',shieldPanelOpen);
+  shieldButtonElement.setAttribute('aria-expanded',String(shieldPanelOpen));
+  shieldButtonElement.title=shieldPanelOpen?'Cerrar actividad del bloqueador':'Ver actividad del bloqueador';
+  shieldPanelElement.setAttribute('aria-hidden',String(!shieldPanelOpen));
   const shieldKey=keyOf({on:shield.on,blocked:shield.blocked,evaluated:shield.evaluated,totalBlocked:shield.totalBlocked,host:shield.host,exception:shield.exception});
   if(shieldKey!==lastShieldKey){
     lastShieldKey=shieldKey;const active=!!shield.on;
-    const shieldButton=document.getElementById('shieldButton');shieldButton.className=active?'enabled':'disabled';
+    shieldButtonElement.classList.toggle('enabled',active);
+    shieldButtonElement.classList.toggle('disabled',!active);
     document.getElementById('shieldMini').textContent=active?String(shield.blocked||0):'off';
     document.getElementById('blockedCount').textContent=String(shield.blocked||0);
     document.getElementById('evaluatedCount').textContent=String(shield.evaluated||0);
@@ -880,7 +913,7 @@ function render(data){
     document.getElementById('shieldHost').textContent=shield.host||'Página actual';
     document.getElementById('shieldToggle').textContent=active?'Desactivar protección':'Activar protección';
     document.getElementById('shieldStatus').textContent=!active?'Protección desactivada':(shield.exception?'Pausada para este sitio':'Protección activa');
-    document.getElementById('shieldStatus').className=(active&&!shield.exception)?'status':'status off';
+    document.getElementById('shieldStatus').className=!active?'status off':(shield.exception?'status paused':'status');
     document.getElementById('siteToggle').textContent=shield.exception?'Activar protección en este sitio':'Desactivar en este sitio';
   }
   const shieldListsKey=keyOf(shield.lists||[]);
