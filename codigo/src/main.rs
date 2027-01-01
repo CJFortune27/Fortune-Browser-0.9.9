@@ -85,7 +85,7 @@ extern "system" {
 fn choose_download_path(owner: isize, suggested: &Path) -> Option<PathBuf> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
 
-    let filter: Vec<u16> = "Todos los archivos\\0*.*\\0\\0".encode_utf16().collect();
+    let filter: Vec<u16> = "Todos los archivos\0*.*\0\0".encode_utf16().collect();
     let title: Vec<u16> = "Guardar descarga — Fortune Browser"
         .encode_utf16()
         .chain([0])
@@ -1888,6 +1888,14 @@ fn attach_download_progress(
                 .ok()
                 .and_then(|store| store.active_id_for_download(tab_id, &url, &result_path))
             else {
+                let name = Path::new(&result_path)
+                    .file_name()
+                    .map(|value| value.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "archivo".into());
+                let _ = proxy.send_event(Msg::DownloadToast(
+                    format!("Descarga iniciada: {name}"),
+                    false,
+                ));
                 return Ok(());
             };
             if let Ok(mut store) = progress_store.try_borrow_mut() {
@@ -3180,6 +3188,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         match event {
             Event::LoopDestroyed => {
+                if let Ok(mut pending) = pending_download_saves.try_borrow_mut() {
+                    for (_, save) in pending.drain() {
+                        let _ = unsafe { save.args.SetCancel(true) };
+                        let _ = unsafe { save.deferral.Complete() };
+                    }
+                }
                 downloads_popup.take();
                 downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                 proton_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -3318,11 +3332,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .is_ok();
                                 let handled_set =
                                     unsafe { pending.args.SetHandled(true) }.is_ok();
-                                let stored = downloads
-                                    .try_borrow_mut()
-                                    .map(|mut store| store.set_destination(id, &path))
-                                    .unwrap_or(false);
-                                accepted = path_set && handled_set && stored;
+                                let configured = path_set && handled_set;
+                                let stored = configured
+                                    && downloads
+                                        .try_borrow_mut()
+                                        .map(|mut store| store.set_destination(id, &path))
+                                        .unwrap_or(false);
+                                accepted = configured && stored;
                                 if accepted {
                                     let name = path
                                         .file_name()
@@ -4456,6 +4472,24 @@ mod stabilization_tests {
             downloads_dir: dir.join("Downloads"),
             operations: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn selected_download_destination_updates_active_entry() {
+        let mut store = test_download_store("selected-destination");
+        let original = std::env::temp_dir().join("fortune-download-original.bin");
+        let selected = std::env::temp_dir().join("fortune-download-selected.bin");
+        store.start(3, "https://example.com/file.bin".into(), original);
+        let id = store.entries.front().unwrap().id;
+
+        assert!(store.set_destination(id, &selected));
+        assert_eq!(
+            store.entries.front().unwrap().path,
+            selected.to_string_lossy()
+        );
+        assert!(!store.set_destination(id + 100, &selected));
+
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
     #[test]
