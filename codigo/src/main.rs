@@ -1050,19 +1050,20 @@ fn build_history_suggestions(
         if let std::collections::hash_map::Entry::Vacant(entry) = positions.entry(key) {
             entry.insert(items.len());
             items.push(HistorySuggestion {
-            value: record.url.clone(),
-            label: if record.title.trim().is_empty() {
-                record.url.clone()
-            } else {
-                record.title.clone()
-            },
-            url: record.url.clone(),
-            kind: "Marcador",
-            search: false,
-            visits: record.visits.max(1),
-            recency,
-            source_priority: 0,
-        });
+                value: record.url.clone(),
+                label: if record.title.trim().is_empty() {
+                    record.url.clone()
+                } else {
+                    record.title.clone()
+                },
+                url: record.url.clone(),
+                kind: "Marcador",
+                search: false,
+                visits: record.visits.max(1),
+                recency,
+                source_priority: 0,
+            });
+        }
     }
 
     // El historial ya se conserva de más reciente a más antiguo. Se mantiene
@@ -1091,24 +1092,26 @@ fn build_history_suggestions(
             if search { "search" } else { "url" },
             value.to_lowercase()
         );
-        let index = items.len();
-        if let std::collections::hash_map::Entry::Occupied(entry) = positions.entry(key) {
-            let item_index = *entry.get();
-            items[item_index].visits = items[item_index].visits.saturating_add(record.visits.max(1));
-            continue;
-        } else {
-            positions.insert(key, index);
+        match positions.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                let item_index = *entry.get();
+                items[item_index].visits =
+                    items[item_index].visits.saturating_add(record.visits.max(1));
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(items.len());
+                items.push(HistorySuggestion {
+                    value,
+                    label,
+                    url: record.url.clone(),
+                    kind,
+                    search,
+                    visits: record.visits.max(1),
+                    recency,
+                    source_priority: 1,
+                });
+            }
         }
-        items.push(HistorySuggestion {
-            value,
-            label,
-            url: record.url.clone(),
-            kind,
-            search,
-            visits: record.visits.max(1),
-            recency,
-            source_priority: 1,
-        });
     }
 
     let mut ranked: Vec<(u8, HistorySuggestion)> = items
