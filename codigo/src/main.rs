@@ -84,7 +84,7 @@ fn save_window_state(window: &tao::window::Window, data_dir: &Path) {
     if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=atomic_write(&data_dir.join("window-state.json"),&bytes);}
 }
 
-fn load_session(dir:&Path)->(Vec<(String,String,bool)>,usize){
+fn load_session(dir:&Path)->(Vec<(String,String,bool,bool)>,usize){
     let Ok(raw)=fs::read_to_string(dir.join("session.json"))else{return(Vec::new(),0)};
     let Ok(v)=serde_json::from_str::<serde_json::Value>(&raw)else{return(Vec::new(),0)};
     let tabs=v.get("tabs").and_then(|v|v.as_array()).into_iter().flatten().filter_map(|item|{
@@ -92,14 +92,15 @@ fn load_session(dir:&Path)->(Vec<(String,String,bool)>,usize){
         if url!=NEW_TAB_URL&&!(url.starts_with("http://")||url.starts_with("https://")){return None}
         let title=item.get("title").and_then(|v|v.as_str()).unwrap_or("Nueva pestaña").chars().take(240).collect();
         let pinned=item.get("pinned").and_then(|v|v.as_bool()).unwrap_or(false);
-        Some((url,title,pinned))
+        let muted=item.get("muted").and_then(|v|v.as_bool()).unwrap_or(false);
+        Some((url,title,pinned,muted))
     }).take(64).collect::<Vec<_>>();
     if tabs.is_empty(){return(Vec::new(),0)}
     let current=(v.get("current").and_then(|v|v.as_u64()).unwrap_or(0) as usize).min(tabs.len()-1);
     (tabs,current)
 }
 fn save_session(dir:&Path,tabs:&[Tab],current:usize){
-    let value=serde_json::json!({"version":1,"current":current.min(tabs.len().saturating_sub(1)),"tabs":tabs.iter().map(|t|serde_json::json!({"url":t.url,"title":t.title,"pinned":t.pinned})).collect::<Vec<_>>()});
+    let value=serde_json::json!({"version":1,"current":current.min(tabs.len().saturating_sub(1)),"tabs":tabs.iter().map(|t|serde_json::json!({"url":t.url,"title":t.title,"pinned":t.pinned,"muted":t.muted})).collect::<Vec<_>>()});
     if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=atomic_write(&dir.join("session.json"),&bytes);}
 }
 fn browser_shortcut_command(key:u32,control:bool,shift:bool)->Option<String>{
@@ -555,6 +556,8 @@ struct Tab {
     url: String,
     title: String,
     pinned: bool,
+    audio_playing: bool,
+    muted: bool,
     view: Option<WebView>,
     used: u64,
 }
@@ -611,6 +614,7 @@ enum Msg {
     CosmeticProbe(u32, String),
     FiltersUpdated,
     FindCount(u32, i32, i32),
+    AudioState(u32, bool),
 }
 
 fn set_site_permission(
@@ -1467,6 +1471,8 @@ fn tab_record(tab: &Tab) -> serde_json::Value {
         "title": &tab.title,
         "url": &tab.url,
         "pinned": tab.pinned,
+        "audioPlaying": tab.audio_playing,
+        "muted": tab.muted,
     })
 }
 
@@ -1903,6 +1909,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         unsafe {
+            let audio_proxy=proxy.clone();
+            let handler=webview2_com::IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move|sender,_|{
+                if let Some(sender)=sender {
+                    let core=sender.cast::<ICoreWebView2_8>()?;
+                    let mut playing=BOOL(0);
+                    unsafe{core.IsDocumentPlayingAudio(&mut playing)?;}
+                    let _=audio_proxy.send_event(Msg::AudioState(id,playing.as_bool()));
+                }
+                Ok(())
+            }));
+            if let Ok(core)=page.webview().cast::<ICoreWebView2_8>() {
+                let mut token=0i64;
+                let _=unsafe{core.add_IsDocumentPlayingAudioChanged(&handler,&mut token)};
+            }
+        }
+        unsafe {
             let failure_proxy=proxy.clone();
             let handler=webview2_com::ProcessFailedEventHandler::create(Box::new(move|_,_|{let _=failure_proxy.send_event(Msg::ProcessFailed(id));Ok(())}));
             let mut token=0i64;let _=page.webview().add_ProcessFailed(&handler,&mut token);
@@ -1928,9 +1950,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let home = search_home(&preferences.borrow().search).to_string();
     let restored = if preferences.borrow().restore_session { load_session(&data_dir) } else { (Vec::new(),0) };
     let mut tabs = if restored.0.is_empty() {
-        vec![Tab{id:0,url:home.clone(),title:"Nueva pestaña".into(),pinned:false,view:None,used:0}]
+        vec![Tab{id:0,url:home.clone(),title:"Nueva pestaña".into(),pinned:false,audio_playing:false,muted:false,view:None,used:0}]
     } else {
-        restored.0.into_iter().enumerate().map(|(i,(url,title,pinned))|Tab{id:i as u32,url,title,pinned,view:None,used:0}).collect::<Vec<_>>()
+        restored.0.into_iter().enumerate().map(|(i,(url,title,pinned,muted))|Tab{id:i as u32,url,title,pinned,audio_playing:false,muted,view:None,used:0}).collect::<Vec<_>>()
     };
     let mut current=restored.1.min(tabs.len().saturating_sub(1));
     let mut next_id=tabs.iter().map(|t|t.id).max().unwrap_or(0).saturating_add(1);
@@ -1940,7 +1962,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             tabs[0].url=url;
         } else {
             let id=next_id;next_id=next_id.saturating_add(1);
-            tabs.push(Tab{id,url,title:"Nueva pestaña".into(),pinned:false,view:None,used:0});
+            tabs.push(Tab{id,url,title:"Nueva pestaña".into(),pinned:false,audio_playing:false,muted:false,view:None,used:0});
         }
     }
     if has_startup_urls&&!tabs.is_empty(){current=tabs.len()-1;}
@@ -1948,6 +1970,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut committed_urls: HashMap<u32,String>=tabs.iter().map(|tab|(tab.id,tab.url.clone())).collect();
     let active_url=tabs[current].url.clone();let active_id=tabs[current].id;
     tabs[current].view=Some(make_tab(&window,active_id,&active_url,body)?);
+    if tabs[current].muted { if let Some(view)=tabs[current].view.as_ref(){if let Ok(core)=view.webview().cast::<ICoreWebView2_8>(){let _=unsafe{core.SetIsMuted(true)};}} }
     let mut detached_download_tabs:Vec<(u32,WebView)>=Vec::new();
     let mut closed_tabs:Vec<(String,String)>=Vec::new();
     let mut cosmetic_probe_at: HashMap<u32, Instant> = HashMap::new();
@@ -2127,7 +2150,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::Open(url) => {
                     let id = next_id;
                     next_id = next_id.saturating_add(1);
-                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), pinned:false, view: None, used: 0 });
+                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), pinned:false, audio_playing:false, muted:false, view: None, used: 0 });
                     current = tabs.len() - 1;
                     panel.clear();
                     update_bounds(&window, &bar, &tabs, current, false);
@@ -2141,6 +2164,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let script=format!("window.updateFindCount?.({}, {})",active,total);
                         let _=bar.evaluate_script(&script);
                     }
+                }
+                Msg::AudioState(id,playing) => {
+                    if let Some(tab)=tabs.iter_mut().find(|tab|tab.id==id){tab.audio_playing=playing;}
+                    count_refresh_pending=true;
                 }
                 Msg::FiltersUpdated => {
                     if let Ok(mut current)=state.try_borrow_mut(){*current=shield::Shield::load(&data_dir);}
@@ -2685,18 +2712,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "new" => {
                             let id=next_id;next_id=next_id.saturating_add(1);let home=search_home(&preferences.borrow().search).to_string();
-                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),pinned:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
+                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
                         }
                         "reopen" => {
-                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,pinned:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
+                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
                         }
                         "tab-duplicate" => {
                             if let Ok(source_id)=argument.parse::<u32>() {
                                 if let Some(source)=tabs.iter().find(|tab|tab.id==source_id) {
                                     let url=source.url.clone();let title=source.title.clone();
                                     let id=next_id;next_id=next_id.saturating_add(1);
-                                    tabs.push(Tab{id,url,title,pinned:false,view:None,used:0});
+                                    tabs.push(Tab{id,url,title,pinned:false,audio_playing:false,muted:false,view:None,used:0});
                                     current=tabs.len()-1;panel.clear();layout_changed=true;
+                                }
+                            }
+                        }
+                        "tab-mute" => {
+                            if let Ok(id)=argument.parse::<u32>() {
+                                if let Some(tab)=tabs.iter_mut().find(|tab|tab.id==id) {
+                                    let next=!tab.muted;
+                                    if let Some(view)=tab.view.as_ref() {
+                                        if let Ok(core)=view.webview().cast::<ICoreWebView2_8>() {
+                                            if unsafe{core.SetIsMuted(next)}.is_ok(){tab.muted=next;}
+                                        }
+                                    } else {tab.muted=next;}
+                                    panel.clear();layout_changed=true;
                                 }
                             }
                         }
@@ -2990,6 +3030,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => {
                     tab.view = make_tab(&window, tab.id, &tab.url, body).ok();
+                    if tab.muted { if let Some(view)=tab.view.as_ref(){if let Ok(core)=view.webview().cast::<ICoreWebView2_8>(){let _=unsafe{core.SetIsMuted(true)};}} }
                 }
             }
         }
@@ -3062,7 +3103,7 @@ mod stabilization_tests {
     }
 
     fn tab(id: u32) -> Tab {
-        Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), pinned:false, view: None, used: id as u64 }
+        Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), pinned:false, audio_playing:false, muted:false, view: None, used: id as u64 }
     }
 
     #[test]

@@ -168,6 +168,10 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
 #tabContextMenu button:hover{background:var(--surface2);border-color:var(--line);color:var(--text)}
 .tab.pinned{min-width:62px;max-width:78px;padding-left:6px}
 .tab.pinned .tab-title{max-width:42px}
+
+.tab-audio{width:19px;min-width:19px;height:20px;min-height:20px;padding:0;border:0;background:transparent;color:var(--muted);font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+.tab-audio[hidden]{display:none}
+.tab-audio:hover{background:var(--surface2);color:var(--text);border-color:transparent}
 </style>
 </head>
 <body data-theme="wine">
@@ -176,11 +180,12 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     <div id="tabContextMenu" role="menu" hidden>
       <button role="menuitem" data-action="duplicate">Duplicar pestaña</button>
       <button role="menuitem" data-action="pin">Fijar pestaña</button>
+      <button role="menuitem" data-action="audio">Silenciar pestaña</button>
       <button role="menuitem" data-action="close-others">Cerrar las demás</button>
       <button role="menuitem" data-action="reopen">Reabrir cerrada</button>
       <button role="menuitem" data-action="close">Cerrar pestaña</button>
     </div>
-    <button class="icon-button" onclick="s('new') title="Nueva pestaña" aria-label="Nueva pestaña"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon-button" onclick="s('new')" title="Nueva pestaña" aria-label="Nueva pestaña"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     <button class="icon-button" onclick="s('bookmark-add')" title="Guardar marcador" aria-label="Guardar marcador"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
     <button class="icon-button" onclick="s('panel bookmarks')" title="Marcadores" aria-label="Marcadores"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4V4Z"/></svg></button>
     <button class="icon-button" onclick="s('panel history')" title="Historial" aria-label="Historial"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
@@ -771,7 +776,9 @@ function renderTabs(items,current){
     let c=chips.get(tab.id);
     if(!c){
       const chip=document.createElement('div');chip.draggable=false;chip.setAttribute('role','presentation');
-      const title=makeButton('',null,'tab-title'),close=makeButton('×',null,'tab-close');close.title='Cerrar pestaña';title.draggable=false;close.draggable=false;
+      const title=makeButton('',null,'tab-title'),audio=makeButton('♪',null,'tab-audio'),close=makeButton('×',null,'tab-close');close.title='Cerrar pestaña';title.draggable=false;audio.draggable=false;close.draggable=false;
+      audio.title='Silenciar pestaña';audio.setAttribute('aria-label','Silenciar pestaña');
+      audio.onclick=e=>{e.stopPropagation();s('tab-mute',String(tab.id));};
       close.onclick=e=>{e.stopPropagation();s('close',String(tab.id))};
       chip.addEventListener('pointerdown',event=>beginTabDrag(event,chip));
       chip.addEventListener('pointermove',moveTabDrag);
@@ -779,12 +786,13 @@ function renderTabs(items,current){
       chip.addEventListener('pointercancel',cancelTabDrag);
       chip.addEventListener('lostpointercapture',event=>{if(tabPointerDrag&&event.pointerId===tabPointerDrag.pointerId)clearTabDragState()});
       chip.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();s('close',String(tab.id));}});
-      chip.addEventListener('contextmenu',event=>{event.preventDefault();showTabContextMenu(event,Number(chip.dataset.tabId),chip.dataset.pinned==='true');});
-      chip.append(title,close);c={chip,title,close};chips.set(tab.id,c);
+      chip.addEventListener('contextmenu',event=>{event.preventDefault();showTabContextMenu(event,Number(chip.dataset.tabId),chip.dataset.pinned==='true',chip.dataset.muted==='true');});
+      chip.append(title,audio,close);c={chip,title,audio,close};chips.set(tab.id,c);
       chip.classList.add('tab','enter');chip.addEventListener('animationend',()=>chip.classList.remove('enter'),{once:true});
     }
     c.chip.dataset.tabId=String(tab.id);
     c.chip.dataset.pinned=tab.pinned?'true':'false';
+    c.chip.dataset.muted=tab.muted?'true':'false';
     c.chip.classList.add('tab');c.chip.classList.toggle('active',index===current);
     c.chip.classList.toggle('pinned',!!tab.pinned);
     c.title.setAttribute('aria-label','Cambiar a '+(tab.title||'Nueva pestaña'));
@@ -794,6 +802,9 @@ function renderTabs(items,current){
     if(c.title.textContent!==visibleTitle)c.title.textContent=visibleTitle;
     c.title.title=tab.title||tab.url||'Nueva pestaña';
     c.title.classList.toggle('busy',busy.includes(tab.id));
+    c.audio.hidden=!(tab.audioPlaying||tab.muted);
+    c.audio.textContent=tab.muted?'🔇':'🔊';c.audio.title=tab.muted?'Activar sonido':'Silenciar pestaña';
+    c.audio.setAttribute('aria-label',c.audio.title);
     c.close.hidden=items.length<2;
     if(list.children[index]!==c.chip)list.insertBefore(c.chip,list.children[index]||null);
   });
@@ -820,13 +831,14 @@ function renderTabs(items,current){
   lastActiveTabId=activeId;
 }
 
-let contextTabId=null,contextTabPinned=false;
+let contextTabId=null,contextTabPinned=false,contextTabMuted=false;
 const tabContextMenu=document.getElementById('tabContextMenu');
 function closeTabContextMenu(){if(tabContextMenu){tabContextMenu.hidden=true;contextTabId=null;}}
-function showTabContextMenu(event,id,pinned){
+function showTabContextMenu(event,id,pinned,muted){
   if(!tabContextMenu)return;
-  contextTabId=id;contextTabPinned=pinned;
+  contextTabId=id;contextTabPinned=pinned;contextTabMuted=muted;
   tabContextMenu.querySelector('[data-action="pin"]').textContent=pinned?'Desfijar pestaña':'Fijar pestaña';
+  tabContextMenu.querySelector('[data-action="audio"]').textContent=muted?'Activar sonido':'Silenciar pestaña';
   tabContextMenu.hidden=false;
   const width=tabContextMenu.offsetWidth||190,height=tabContextMenu.offsetHeight||180;
   tabContextMenu.style.left=Math.max(8,Math.min(event.clientX,window.innerWidth-width-8))+'px';
@@ -837,6 +849,7 @@ tabContextMenu?.addEventListener('click',event=>{
   const id=contextTabId,action=button.dataset.action;closeTabContextMenu();
   if(action==='duplicate')s('tab-duplicate',String(id));
   else if(action==='pin')s('tab-pin',String(id));
+  else if(action==='audio')s('tab-mute',String(id));
   else if(action==='close-others')s('tab-close-others',String(id));
   else if(action==='reopen')s('reopen');
   else if(action==='close')s('close',String(id));
