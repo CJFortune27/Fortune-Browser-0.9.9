@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tao::{
-    dpi::{LogicalSize, PhysicalPosition},
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event_loop::{EventLoopProxy, EventLoopWindowTarget},
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     window::{Window, WindowBuilder, WindowId},
@@ -239,6 +239,52 @@ pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_co
     Ok(())
 }
 
+fn popup_logical_size(
+    requested: (u32, u32),
+    monitor_size: PhysicalSize<u32>,
+    scale_factor: f64,
+) -> LogicalSize<f64> {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.1 {
+        scale_factor
+    } else {
+        1.0
+    };
+    // Reservamos margen para los bordes de la pantalla y la barra de tareas.
+    // En monitores pequeños, el mínimo se adapta para no forzar un desbordamiento.
+    let available_width = (monitor_size.width as f64 / scale - 48.0).max(240.0);
+    let available_height = (monitor_size.height as f64 / scale - 96.0).max(280.0);
+    let max_width = available_width.min(1100.0);
+    let max_height = available_height.min(780.0);
+    let min_width = max_width.min(360.0);
+    let min_height = max_height.min(420.0);
+    LogicalSize::new(
+        (requested.0 as f64).clamp(min_width, max_width),
+        (requested.1 as f64).clamp(min_height, max_height),
+    )
+}
+
+fn popup_position(
+    centered: PhysicalPosition<i32>,
+    popup_size: PhysicalSize<u32>,
+    monitor_position: PhysicalPosition<i32>,
+    monitor_size: PhysicalSize<u32>,
+) -> PhysicalPosition<i32> {
+    const MARGIN: i64 = 12;
+    const BOTTOM_MARGIN: i64 = 48;
+    let left = monitor_position.x as i64 + MARGIN;
+    let top = monitor_position.y as i64 + MARGIN;
+    let right = (monitor_position.x as i64 + monitor_size.width as i64
+        - popup_size.width as i64 - MARGIN)
+        .max(left);
+    let bottom = (monitor_position.y as i64 + monitor_size.height as i64
+        - popup_size.height as i64 - BOTTOM_MARGIN)
+        .max(top);
+    PhysicalPosition::new(
+        (centered.x as i64).clamp(left, right) as i32,
+        (centered.y as i64).clamp(top, bottom) as i32,
+    )
+}
+
 struct Popup {
     id: u32,
     /// Pestaña de la que procede (también para las anidadas).
@@ -296,23 +342,34 @@ impl Windows {
     ) {
         let created = (self.popups.len() < MAX_POPUPS)
             .then(|| {
-                let (w, h) = r.size.unwrap_or((520, 660));
+                let requested = r.size.unwrap_or((520, 660));
+                let monitor = main.current_monitor();
+                let (monitor_position, monitor_size) = monitor
+                    .as_ref()
+                    .map(|value| (value.position(), value.size()))
+                    .unwrap_or((PhysicalPosition::new(0, 0), main.outer_size()));
+                let logical_size =
+                    popup_logical_size(requested, monitor_size, main.scale_factor());
                 let window = WindowBuilder::new()
                     .with_title(format!("{} · Fortune Browser", host_of(&r.url)))
-                    .with_inner_size(LogicalSize::new(
-                        w.clamp(360, 1280) as f64,
-                        h.clamp(420, 900) as f64,
-                    ))
+                    .with_inner_size(logical_size)
                     // Propiedad (no hija) de la ventana principal: queda encima, se minimiza con ella.
                     .with_owner_window(main.hwnd())
                     .build(target)
                     .ok()?;
                 style_native_window(&window);
-                if let Ok(at) = main.outer_position() {
-                    let (outer, inner) = (main.outer_size(), window.outer_size());
-                    window.set_outer_position(PhysicalPosition::new(
-                        at.x + (outer.width as i32 - inner.width as i32) / 2,
-                        at.y + ((outer.height as i32 - inner.height as i32) / 2).max(0),
+                if let Ok(main_position) = main.outer_position() {
+                    let main_size = main.outer_size();
+                    let popup_outer_size = window.outer_size();
+                    let centered = PhysicalPosition::new(
+                        main_position.x + (main_size.width as i32 - popup_outer_size.width as i32) / 2,
+                        main_position.y + (main_size.height as i32 - popup_outer_size.height as i32) / 2,
+                    );
+                    window.set_outer_position(popup_position(
+                        centered,
+                        popup_outer_size,
+                        monitor_position,
+                        monitor_size,
                     ));
                 }
                 // Sin URL: WebView2 exige entregar la vista antes de que navegue.
@@ -578,3 +635,47 @@ mod native {
         }
     }
 }
+
+#[cfg(test)]
+mod popup_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn requested_popup_size_is_limited_by_monitor_and_dpi() {
+        let monitor = PhysicalSize::new(1366_u32, 768_u32);
+        let size = popup_logical_size((4000, 3000), monitor, 1.25);
+        assert!(size.width <= monitor.width as f64 / 1.25 - 48.0 + 0.01);
+        assert!(size.height <= monitor.height as f64 / 1.25 - 96.0 + 0.01);
+        assert!(size.width <= 1100.0);
+        assert!(size.height <= 780.0);
+    }
+
+    #[test]
+    fn ordinary_authentication_popup_keeps_a_reasonable_size() {
+        let size = popup_logical_size((520, 660), PhysicalSize::new(1920, 1080), 1.0);
+        assert_eq!(size.width, 520.0);
+        assert_eq!(size.height, 660.0);
+    }
+
+    #[test]
+    fn popup_position_is_clamped_to_secondary_monitor_coordinates() {
+        let position = popup_position(
+            PhysicalPosition::new(9000, 9000),
+            PhysicalSize::new(900, 600),
+            PhysicalPosition::new(1920, 0),
+            PhysicalSize::new(1280, 720),
+        );
+        assert_eq!(position.x, 1920 + 1280 - 900 - 12);
+        assert_eq!(position.y, 720 - 600 - 48);
+    }
+
+    #[test]
+    fn small_monitor_never_produces_zero_sized_popup() {
+        let size = popup_logical_size((1200, 900), PhysicalSize::new(640, 480), 1.0);
+        assert!(size.width >= 1.0);
+        assert!(size.height >= 1.0);
+        assert!(size.width <= 1100.0);
+        assert!(size.height <= 780.0);
+    }
+}
+
