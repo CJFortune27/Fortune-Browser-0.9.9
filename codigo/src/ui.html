@@ -199,6 +199,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
         <button class="secondary" onclick="runFind()">Buscar</button>
         <button class="secondary" onclick="s('find-prev')" title="Coincidencia anterior">↑</button>
         <button class="secondary" onclick="s('find-next')" title="Coincidencia siguiente">↓</button>
+        <span id="findCount" class="subtle" role="status" aria-live="polite">0 coincidencias</span>
       </div>
       <div class="settings-note">Pulsa Enter para buscar y Shift + Enter para volver a la coincidencia anterior.</div>
     </section>
@@ -633,6 +634,10 @@ function toggleLoadState(){
   s(button?.dataset.command==='stop'?'stop':'reload');
 }
 function runFind(){if(findInput.value.trim())s('find',findInput.value.trim())}
+window.updateFindCount=(active,total)=>{
+  const node=document.getElementById('findCount');if(!node)return;
+  node.textContent=total>0?Math.min(total,999999)+' coincidencias · '+Math.min(total,Math.max(1,active+1))+'/'+total:'0 coincidencias';
+};
 function chooseWallpaper(input){
   const file=input.files&&input.files[0];
   input.value='';

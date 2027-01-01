@@ -13,7 +13,7 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, ClearBrowsingDataCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use webview2_com::{AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, ClearBrowsingDataCompletedHandler, FindStartCompletedHandler, FindMatchCountChangedEventHandler, FindActiveMatchIndexChangedEventHandler, Microsoft::Web::WebView2::Win32::*};
 use windows_core::{Interface, PCWSTR, PWSTR, BOOL};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
@@ -606,6 +606,7 @@ enum Msg {
     ProcessFailed(u32),
     CosmeticProbe(u32, String),
     FiltersUpdated,
+    FindCount(u32, i32, i32),
 }
 
 fn set_site_permission(
@@ -1617,6 +1618,77 @@ impl Drop for SingleInstance {
     }
 }
 
+
+fn stop_find_session(find:&ICoreWebView2Find,tokens:(i64,i64)) {
+    unsafe {
+        let _=find.remove_MatchCountChanged(tokens.0);
+        let _=find.remove_ActiveMatchIndexChanged(tokens.1);
+        let _=find.Stop();
+    }
+}
+
+fn start_native_find(
+    view:&WebView,
+    tab_id:u32,
+    term:&str,
+    proxy:tao::event_loop::EventLoopProxy<Msg>,
+)->Option<(ICoreWebView2Find,i64,i64)> {
+    unsafe {
+        let core=view.webview().cast::<ICoreWebView2_28>().ok()?;
+        let find=core.Find().ok()?;
+        let environment=view.environment().cast::<ICoreWebView2Environment15>().ok()?;
+        let options=environment.CreateFindOptions().ok()?;
+        let wide:Vec<u16>=term.encode_utf16().chain([0]).collect();
+        options.SetFindTerm(PCWSTR(wide.as_ptr())).ok()?;
+        options.SetShouldHighlightAllMatches(true).ok()?;
+        options.SetShouldMatchWord(false).ok()?;
+        options.SetIsCaseSensitive(false).ok()?;
+        options.SetSuppressDefaultFindDialog(true).ok()?;
+
+        let count_proxy=proxy.clone();
+        let count_handler=FindMatchCountChangedEventHandler::create(Box::new(move|sender,_|{
+            if let Some(sender)=sender {
+                let mut total=0;let mut active=0;
+                unsafe{sender.MatchCount(&mut total)?;sender.ActiveMatchIndex(&mut active)?;}
+                let _=count_proxy.send_event(Msg::FindCount(tab_id,active,total));
+            }
+            Ok(())
+        }));
+        let index_proxy=proxy.clone();
+        let index_handler=FindActiveMatchIndexChangedEventHandler::create(Box::new(move|sender,_|{
+            if let Some(sender)=sender {
+                let mut total=0;let mut active=0;
+                unsafe{sender.MatchCount(&mut total)?;sender.ActiveMatchIndex(&mut active)?;}
+                let _=index_proxy.send_event(Msg::FindCount(tab_id,active,total));
+            }
+            Ok(())
+        }));
+        let mut count_token=0i64;let mut index_token=0i64;
+        find.add_MatchCountChanged(&count_handler,&mut count_token).ok()?;
+        if let Err(error)=find.add_ActiveMatchIndexChanged(&index_handler,&mut index_token) {
+            let _=find.remove_MatchCountChanged(count_token);
+            return Err(error).ok().map(|_|unreachable!());
+        }
+        let start_proxy=proxy;
+        let start_find=find.clone();
+        let completed=FindStartCompletedHandler::create(Box::new(move|result|{
+            if result.is_ok() {
+                let mut total=0;let mut active=0;
+                unsafe{start_find.MatchCount(&mut total)?;start_find.ActiveMatchIndex(&mut active)?;}
+                let _=start_proxy.send_event(Msg::FindCount(tab_id,active,total));
+            }
+            Ok(())
+        }));
+        if find.Start(&options,&completed).is_err() {
+            let _=find.remove_MatchCountChanged(count_token);
+            let _=find.remove_ActiveMatchIndexChanged(index_token);
+            let _=find.Stop();
+            return None;
+        }
+        Some((find,count_token,index_token))
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let Some(instance)=SingleInstance::acquire()? else { return Ok(()); };
     let startup_urls=command_line_urls();
@@ -1879,6 +1951,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if prefs.profile_name.is_empty() && !prefs.profile_prompt_dismissed { "profile".to_string() } else { String::new() }
     };
     let mut find_query = String::new();
+    let mut find_sessions: HashMap<u32,(ICoreWebView2Find,i64,i64)> = HashMap::new();
     let mut last_shield_refresh = Instant::now();
     let mut count_refresh_pending = false;
     let mut last_download_refresh = Instant::now();
@@ -2057,6 +2130,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::ProcessFailed(id) => {
                     loading.remove(&id);
                     if tabs.get(current).is_some_and(|tab|tab.id==id){let _=bar.evaluate_script("window.showProcessFailure?.()");}
+                }
+                Msg::FindCount(id,active,total) => {
+                    if tabs.get(current).is_some_and(|tab|tab.id==id) {
+                        let script=format!("window.updateFindCount?.({}, {})",active,total);
+                        let _=bar.evaluate_script(&script);
+                    }
                 }
                 Msg::FiltersUpdated => {
                     if let Ok(mut current)=state.try_borrow_mut(){*current=shield::Shield::load(&data_dir);}
@@ -2392,27 +2471,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             layout_changed = true;
                         }
                         "find" => {
-                            find_query = argument.to_string();
+                            find_query=argument.to_string();
                             if !find_query.is_empty() {
-                                if let (Some(view), Ok(query)) = (tabs[current].view.as_ref(), serde_json::to_string(&find_query)) {
-                                    let script = format!("window.find({query}, false, false, true, false, true, false);");
-                                    let _ = view.evaluate_script(&script);
+                                let id=tabs[current].id;
+                                if let Some((old,tokens1,tokens2))=find_sessions.remove(&id){stop_find_session(&old,(tokens1,tokens2));}
+                                if let Some(view)=tabs[current].view.as_ref() {
+                                    if let Some(session)=start_native_find(view,id,&find_query,ui_proxy.clone()) {
+                                        find_sessions.insert(id,session);
+                                    } else if let Ok(query)=serde_json::to_string(&find_query) {
+                                        let script=format!("window.find({query}, false, false, true, false, true, false);");
+                                        let _=view.evaluate_script(&script);
+                                    }
                                 }
                             }
                         }
                         "find-next" | "find-prev" => {
                             if !find_query.is_empty() {
-                                if let (Some(view), Ok(query)) = (tabs[current].view.as_ref(), serde_json::to_string(&find_query)) {
-                                    let backwards = if command == "find-prev" { "true" } else { "false" };
-                                    let script = format!("window.find({query}, false, {backwards}, true, false, true, false);");
-                                    let _ = view.evaluate_script(&script);
+                                let id=tabs[current].id;
+                                if let Some((find,_,_))=find_sessions.get(&id) {
+                                    unsafe{let _=if command=="find-prev"{find.FindPrevious()}else{find.FindNext()};}
+                                } else if let (Some(view),Ok(query))=(tabs[current].view.as_ref(),serde_json::to_string(&find_query)) {
+                                    let backwards=if command=="find-prev"{"true"}else{"false"};
+                                    let script=format!("window.find({query}, false, {backwards}, true, false, true, false);");
+                                    let _=view.evaluate_script(&script);
                                 }
                             }
                         }
                         "find-clear" => {
-                            if let Some(view) = tabs[current].view.as_ref() {
-                                let _ = view.evaluate_script("window.getSelection()?.removeAllRanges();");
+                            let id=tabs[current].id;
+                            if let Some((find,count_token,index_token))=find_sessions.remove(&id) {
+                                stop_find_session(&find,(count_token,index_token));
+                            } else if let Some(view)=tabs[current].view.as_ref() {
+                                let _=view.evaluate_script("window.getSelection()?.removeAllRanges();");
                             }
+                            let _=bar.evaluate_script("window.updateFindCount?.(0,0)");
                             find_query.clear();
                         }
                         "panel-page-dismiss" => {
@@ -2613,6 +2705,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 cosmetic_probe_at.remove(&id);
                                 committed_urls.remove(&id);
+                                if let Some((find,count_token,index_token))=find_sessions.remove(&id){stop_find_session(&find,(count_token,index_token));}
                                 let removed_tab = tabs.remove(index);
                                 closed_tabs.push((removed_tab.url.clone(),removed_tab.title.clone()));
                                 if closed_tabs.len()>32{closed_tabs.remove(0);}
