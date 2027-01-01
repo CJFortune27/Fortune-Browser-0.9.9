@@ -378,8 +378,8 @@ function toggleDownloadsPopup(){
   downloadsButtonElement.setAttribute('aria-expanded','true');
   s('downloads-popup-open',downloadsPopupArgs());
 }
-// En puntero se conmuta antes de que WebView2 notifique LostFocus; el click
-// asociado al mismo gesto se ignora para evitar un cierre/reapertura por carrera.
+// El puntero se procesa en pointerdown; el click no vuelve a conmutar el popup.
+// El teclado conserva el evento click sin pointerdown.
 downloadsButtonElement.addEventListener('pointerdown',event=>{
   if(event.button!==0)return;
   event.preventDefault();

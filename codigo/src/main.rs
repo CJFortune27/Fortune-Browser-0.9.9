@@ -1283,8 +1283,11 @@ fn downloads_popup_geometry(size: LogicalSize<f64>, requested_x: f64, requested_
     let vertical_margin = 8.0_f64.min(size.height.max(0.0) / 2.0);
     let width = (size.width - horizontal_margin * 2.0).clamp(0.0, 360.0);
     let x = requested_x.clamp(horizontal_margin, (size.width - width - horizontal_margin).max(horizontal_margin));
-    let y = requested_y.clamp(vertical_margin, (size.height - vertical_margin - 1.0).max(vertical_margin));
-    let height = (size.height - y - vertical_margin).clamp(0.0, 380.0);
+    let minimum_height = 120.0_f64.min((size.height - vertical_margin * 2.0).max(0.0));
+    let max_y = (size.height - vertical_margin - minimum_height).max(vertical_margin);
+    let y = requested_y.clamp(vertical_margin, max_y);
+    let available_height = (size.height - y - vertical_margin).max(0.0);
+    let height = available_height.min(380.0).max(minimum_height);
     (x, y, width, height)
 }
 
@@ -2078,6 +2081,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "panel" => {
                             let requested = argument.trim();
+                            // Abrir el gestor completo sustituye al desplegable rápido.
+                            if requested == "downloads" {
+                                downloads_popup.take();
+                                downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                                let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                            }
                             // El desplegable rápido ya no forma parte del panel de la barra.
                             if requested != "downloads-quick" {
                                 panel = if panel == requested || requested.is_empty() { String::new() } else { requested.to_string() };
@@ -2509,7 +2518,7 @@ mod stabilization_tests {
             let logical_size: LogicalSize<f64> = physical.to_logical(scale);
             let (x, y, width, height) = downloads_popup_geometry(logical_size, 1880.0, 1040.0);
             assert!(x >= 0.0 && y >= 0.0);
-            assert!(width > 0.0 && height > 0.0);
+            assert!(width > 0.0 && height >= 120.0);
             assert!(x + width <= logical_size.width + 0.01);
             assert!(y + height <= logical_size.height + 0.01);
         }
@@ -2520,7 +2529,7 @@ mod stabilization_tests {
         let logical_size = LogicalSize::new(320.0, 180.0);
         let (x, y, width, height) = downloads_popup_geometry(logical_size, 500.0, 500.0);
         assert!(x >= 0.0 && y >= 0.0);
-        assert!(width > 0.0 && height > 0.0);
+        assert!(width > 0.0 && height >= 120.0);
         assert!(x + width <= logical_size.width + 0.01);
         assert!(y + height <= logical_size.height + 0.01);
     }
