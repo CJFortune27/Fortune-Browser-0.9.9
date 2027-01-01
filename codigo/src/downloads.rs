@@ -67,8 +67,7 @@ fn windows_downloads_directory(fallback: &Path) -> PathBuf {
     fallback.join("Downloads")
 }
 
-
-#[derive(Clone)]
+#[derive(Clone]
 pub(super) struct DownloadEntry {
     pub(super) is_private: bool,
     pub(super) id: u64,
@@ -238,7 +237,13 @@ impl DownloadStore {
         self.start_with_privacy(tab_id, url, path, false);
     }
 
-    pub(super) fn start_with_privacy(&mut self, tab_id: u32, url: String, path: PathBuf, is_private: bool) {
+    pub(super) fn start_with_privacy(
+        &mut self,
+        tab_id: u32,
+        url: String,
+        path: PathBuf,
+        is_private: bool,
+    ) {
         let entry = DownloadEntry {
             id: self.next_id,
             is_private,
@@ -383,7 +388,11 @@ impl DownloadStore {
             .map(|entry| entry.url.clone())
     }
 
-    pub(super) fn register_operation(&mut self, id: u64, operation: ICoreWebView2DownloadOperation) {
+    pub(super) fn register_operation(
+        &mut self,
+        id: u64,
+        operation: ICoreWebView2DownloadOperation,
+    ) {
         self.operations.insert(id, operation);
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.operation_attached = true;
@@ -456,7 +465,6 @@ impl DownloadStore {
         self.save();
     }
 }
-
 
 pub(super) fn should_retain_download_operation(status: &str, can_resume: bool) -> bool {
     status == "En curso" || status == "Pausada" || can_resume

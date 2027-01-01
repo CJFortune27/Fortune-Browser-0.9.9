@@ -6,9 +6,9 @@ mod privacy;
 mod shield;
 mod storage;
 
-use downloads::DownloadStore;
 #[cfg(test)]
 use downloads::should_retain_download_operation;
+use downloads::DownloadStore;
 use navigation::{browser_shortcut_command, command_line_urls};
 use std::{
     cell::RefCell,
@@ -1220,7 +1220,6 @@ fn attach_download_progress(
         view4.add_DownloadStarting(&starting, &mut token)
     }
 }
-
 
 fn download_status_from_webview_state(
     state: COREWEBVIEW2_DOWNLOAD_STATE,
