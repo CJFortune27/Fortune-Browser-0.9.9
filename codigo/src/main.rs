@@ -605,6 +605,7 @@ enum Msg {
     PermissionResult(String),
     ProcessFailed(u32),
     CosmeticProbe(u32, String),
+    FiltersUpdated,
 }
 
 fn set_site_permission(
@@ -1518,6 +1519,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let downloads = Rc::new(RefCell::new(DownloadStore::load(&data_dir)));
     let browser_data = Rc::new(RefCell::new(BrowserData::load(&data_dir)));
     let events = EventLoopBuilder::<Msg>::with_user_event().build();
+    let filter_update_dir=data_dir.clone();
+    let filter_update_proxy=events.create_proxy();
+    std::thread::spawn(move || {
+        if shield::update_filter_lists(&filter_update_dir).unwrap_or(false) {
+            let _=filter_update_proxy.send_event(Msg::FiltersUpdated);
+        }
+    });
     let window_icon = load_window_icon(&data_dir);
     let saved_window=load_window_state(&data_dir);
     let (window_width,window_height)=saved_window.map(|v|(v.2,v.3)).unwrap_or((1100.0,720.0));
@@ -1927,6 +1935,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::ProcessFailed(id) => {
                     loading.remove(&id);
                     if tabs.get(current).is_some_and(|tab|tab.id==id){let _=bar.evaluate_script("window.showProcessFailure?.()");}
+                }
+                Msg::FiltersUpdated => {
+                    if let Ok(mut current)=state.try_borrow_mut(){*current=shield::Shield::load(&data_dir);}
+                    let _=bar.evaluate_script("window.showToast?.('Listas de protección actualizadas','success')");
                 }
                 Msg::CosmeticProbe(id,payload) => {
                     let now=Instant::now();

@@ -1,4 +1,4 @@
-use adblock::{lists::{FilterSet, ParseOptions, RuleTypes}, request::Request, Engine};
+use adblock::{lists::{FilterSet, ParseOptions, RuleTypes}, request::Request, resources::Resource, Engine};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -15,6 +15,55 @@ use webview2_com::{
 use windows_core::{w, Interface, PWSTR};
 
 const MAX_RECENT_BLOCKS: usize = 24;
+
+/// Descarga EasyList y EasyPrivacy en un hilo de fondo; no reemplaza copias hasta
+/// validar las dos respuestas HTTPS y conserva los archivos anteriores ante fallos.
+pub fn update_filter_lists(data: &Path) -> Result<bool, String> {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    const UPDATE_INTERVAL:u64=6*24*60*60;
+    const MAX_LIST_BYTES:usize=8*1024*1024;
+    let stamp_path=data.join("filter-lists-last-update");
+    if let Ok(raw)=fs::read_to_string(&stamp_path) {
+        if let Ok(last)=raw.trim().parse::<u64>() {
+            let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+            if now.saturating_sub(last)<UPDATE_INTERVAL{return Ok(false)}
+        }
+    }
+    let config=ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(22))).build();
+    let agent:ureq::Agent=config.into();
+    let sources=[
+        ("easylist.txt","https://easylist.to/easylist/easylist.txt","easylist"),
+        ("easyprivacy.txt","https://easylist.to/easylist/easyprivacy.txt","easyprivacy")
+    ];
+    let mut downloaded=Vec::new();
+    for (name,url,expected) in sources {
+        let mut response=agent.get(url).call().map_err(|_|format!("No se pudo descargar {name} por HTTPS"))?;
+        let body=response.body_mut().with_config().limit(MAX_LIST_BYTES).read_to_string()
+            .map_err(|_|format!("No se pudo leer {name} dentro del límite permitido"))?;
+        if body.len()>MAX_LIST_BYTES||body.len()<50_000||!body.starts_with("[Adblock Plus 2.0]")||body.to_ascii_lowercase().contains("<html") {
+            return Err(format!("La lista {name} no superó la validación de formato"));
+        }
+        let header=body.lines().take(32).any(|line|line.to_ascii_lowercase().contains(&format!("title: {expected}")));
+        let count=body.lines().filter(|line|{let line=line.trim();!line.is_empty()&&!line.starts_with('!')&&!line.starts_with('[')}).take(5001).count();
+        if !header||count<5_000{return Err(format!("La lista {name} parece incompleta"))}
+        downloaded.push((name.to_string(),body.into_bytes()));
+    }
+    let target=data.join("lists");
+    fs::create_dir_all(&target).map_err(|_|"No se pudo preparar el directorio de filtros".to_string())?;
+    let originals=downloaded.iter().map(|(name,_)|{let path=target.join(name);(path.clone(),fs::read(&path).ok())}).collect::<Vec<_>>();
+    for (name,bytes) in &downloaded {
+        if crate::atomic_write(&target.join(name),bytes).is_err() {
+            for (path,previous) in &originals {
+                match previous {Some(old)=>{let _=crate::atomic_write(path,old);},None=>{let _=fs::remove_file(path);}}
+            }
+            return Err(format!("No se pudo guardar {name}; se conservaron las listas anteriores"));
+        }
+    }
+    let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    crate::atomic_write(&stamp_path,now.to_string().as_bytes()).map_err(|_|"No se pudo guardar la fecha de actualización".to_string())?;
+    Ok(true)
+}
+
 
 #[derive(Default)]
 struct PageStats {
@@ -48,9 +97,11 @@ impl Shield {
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("lists")))
             .unwrap_or_default();
+        let updated_lists=data.join("lists");
+        let choose_list=|name:&str|{let updated=updated_lists.join(name);if updated.is_file(){updated}else{lists_dir.join(name)}};
         let files = [
-            ("EasyList", lists_dir.join("easylist.txt")),
-            ("EasyPrivacy", lists_dir.join("easyprivacy.txt")),
+            ("EasyList", choose_list("easylist.txt")),
+            ("EasyPrivacy", choose_list("easyprivacy.txt")),
         ];
         let loaded_lists = files
             .iter()
@@ -104,12 +155,18 @@ impl Shield {
             }
             engine = Engine::new_with_filter_set(set);
             if any {
-                let _ = fs::write(&dat, engine.serialize());
-                let _ = fs::write(&signature_path, &signature);
+                let _ = crate::atomic_write(&dat, &engine.serialize());
+                let _ = crate::atomic_write(&signature_path, signature.as_bytes());
             } else {
                 let _ = fs::remove_file(&dat);
                 let _ = fs::remove_file(&signature_path);
             }
+        }
+
+        let resource_path=updated_lists.join("brave-resources.json");
+        let resource_path=if resource_path.is_file(){resource_path}else{lists_dir.join("brave-resources.json")};
+        if let Ok(contents)=fs::read_to_string(&resource_path) {
+            if let Ok(resources)=serde_json::from_str::<Vec<Resource>>(&contents) { engine.use_resources(resources); }
         }
 
         let exceptions_path = data.join("site-exceptions.json");
@@ -176,7 +233,7 @@ impl Shield {
     pub fn toggle_enabled(&mut self) {
         self.on = !self.on;
         if let Ok(value) = serde_json::to_vec(&self.on) {
-            let _ = fs::write(&self.enabled_path, value);
+            let _ = crate::atomic_write(&self.enabled_path, value.as_bytes());
         }
     }
 
@@ -271,7 +328,7 @@ impl Shield {
         let mut hosts = self.exceptions.iter().cloned().collect::<Vec<_>>();
         hosts.sort_unstable();
         if let Ok(json) = serde_json::to_vec_pretty(&hosts) {
-            let _ = fs::write(&self.exceptions_path, json);
+            let _ = crate::atomic_write(&self.exceptions_path, &json);
         }
     }
 
