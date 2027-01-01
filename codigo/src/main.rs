@@ -1740,6 +1740,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Un único WebContext / perfil compartido por la interfaz y todas las pestañas.
     let mut context = WebContext::new(Some(data_dir.join("perfil")));
     let ui_proxy = events.create_proxy();
+    let bar_ipc_proxy = ui_proxy.clone();
     let profile_avatar_path = data_dir.join("profile-avatar.webp");
     let profile_avatars_dir = data_dir.join("profiles");
     let local = proxy::start()?;
@@ -1779,7 +1780,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_extensions_path(extensions_dir)
         .with_ipc_handler(move |request| {
             let body = request.into_body();
-            if let Some(cmd) = body.strip_prefix("wa ") { wa_cmd(cmd); } else { let _ = ui_proxy.send_event(Msg::Ui(body)); }
+            if let Some(cmd) = body.strip_prefix("wa ") { wa_cmd(cmd); } else { let _ = bar_ipc_proxy.send_event(Msg::Ui(body)); }
         })
         .build_as_child(&window)?;
     win::attach(&bar, win::BAR_ID, events.create_proxy())?;

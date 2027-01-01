@@ -38,7 +38,7 @@ pub fn update_filter_lists(data: &Path) -> Result<bool, String> {
     let mut downloaded=Vec::new();
     for (name,url,expected) in sources {
         let mut response=agent.get(url).call().map_err(|_|format!("No se pudo descargar {name} por HTTPS"))?;
-        let body=response.body_mut().with_config().limit(MAX_LIST_BYTES).read_to_string()
+        let body=response.body_mut().with_config().limit(MAX_LIST_BYTES as u64).read_to_string()
             .map_err(|_|format!("No se pudo leer {name} dentro del límite permitido"))?;
         if body.len()>MAX_LIST_BYTES||body.len()<50_000||!body.starts_with("[Adblock Plus 2.0]")||body.to_ascii_lowercase().contains("<html") {
             return Err(format!("La lista {name} no superó la validación de formato"));
@@ -233,7 +233,7 @@ impl Shield {
     pub fn toggle_enabled(&mut self) {
         self.on = !self.on;
         if let Ok(value) = serde_json::to_vec(&self.on) {
-            let _ = crate::atomic_write(&self.enabled_path, value.as_bytes());
+            let _ = crate::atomic_write(&self.enabled_path, &value);
         }
     }
 
