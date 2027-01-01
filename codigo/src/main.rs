@@ -2383,7 +2383,8 @@ mod stabilization_tests {
         store.start(11, url.into(), first.clone());
         store.start(12, url.into(), second.clone());
 
-        store.finish(11, url, Some(first.clone()), true);
+        let first_id = store.entries.iter().find(|entry| entry.path == first.to_string_lossy().to_string()).unwrap().id;
+        store.apply_state(first_id, "Completada", Some(first.clone()), 100, 100, false);
 
         let completed = store.entries.iter().find(|entry| entry.path == first.to_string_lossy().to_string()).unwrap();
         let active = store.entries.iter().find(|entry| entry.path == second.to_string_lossy().to_string()).unwrap();
@@ -2402,10 +2403,17 @@ mod stabilization_tests {
         let active_path = std::env::temp_dir().join("fortune-download-still-active.zip");
         store.start(7, url.into(), cancelled_path.clone());
         store.start(7, url.into(), active_path.clone());
-        let cancelled_id = store.entries.iter().find(|entry| entry.path == cancelled_path.to_string_lossy().to_string()).unwrap().id;
-        store.entries.iter_mut().find(|entry| entry.id == cancelled_id).unwrap().status = "Cancelada".into();
 
-        store.finish(7, url, Some(cancelled_path.clone()), false);
+        // Simula dos DownloadStarting con la misma URL y sin ruta disponible:
+        // cada operación recibe un download_id interno distinto.
+        let cancelled_id = store.active_id_for_download(7, url, "").unwrap();
+        store.mark_operation_attached(cancelled_id);
+        let active_id = store.active_id_for_download(7, url, "").unwrap();
+        assert_ne!(cancelled_id, active_id);
+        store.mark_operation_attached(active_id);
+
+        // El StateChanged de la cancelada no usa URL ni ruta para encontrar la fila.
+        store.apply_state(cancelled_id, "Cancelada", None, 0, 0, false);
 
         let cancelled = store.entries.iter().find(|entry| entry.path == cancelled_path.to_string_lossy().to_string()).unwrap();
         let active = store.entries.iter().find(|entry| entry.path == active_path.to_string_lossy().to_string()).unwrap();
@@ -2415,16 +2423,71 @@ mod stabilization_tests {
     }
 
     #[test]
+    fn pause_and_resume_follow_state_changed_and_keep_operation_reusable() {
+        let mut store = test_download_store("pause-resume");
+        let path = std::env::temp_dir().join("fortune-download-pause-resume.bin");
+        store.start(9, "https://example.com/large.bin".into(), path.clone());
+        let id = store.entries.front().unwrap().id;
+
+        let paused = download_status_from_webview_state(
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,
+        );
+        assert_eq!(paused, Some("Pausada"));
+        store.apply_state(id, paused.unwrap(), Some(path.clone()), 40, 100, true);
+        assert_eq!(store.entries.front().unwrap().status, "Pausada");
+        assert!(store.entries.front().unwrap().can_resume);
+        assert!(store.has_active_for_tab(9));
+
+        // Resume() no cambia el estado local; el siguiente StateChanged sí.
+        let resumed = download_status_from_webview_state(
+            COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE,
+        );
+        assert_eq!(resumed, Some("En curso"));
+        store.apply_state(id, resumed.unwrap(), Some(path.clone()), 40, 100, false);
+        assert_eq!(store.entries.front().unwrap().status, "En curso");
+        assert!(!store.entries.front().unwrap().can_resume);
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
+    fn user_cancelled_and_user_paused_are_distinct_interrupt_reasons() {
+        assert_eq!(
+            download_status_from_webview_state(
+                COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
+            ),
+            Some("Cancelada")
+        );
+        assert_eq!(
+            download_status_from_webview_state(
+                COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,
+            ),
+            Some("Pausada")
+        );
+    }
+
+    #[test]
+    fn fullscreen_toast_uses_popover_top_layer_for_video_fullscreen() {
+        let script = download_toast_script("Descarga completada", false);
+        assert!(script.contains("setAttribute('popover','manual')"));
+        assert!(script.contains("showPopover()"));
+    }
+
+    #[test]
     fn failed_completion_does_not_leave_download_in_progress() {
         let mut store = test_download_store("failed");
         let url = "https://example.com/file.bin";
         let path = std::env::temp_dir().join("fortune-download-failed.bin");
         store.start(3, url.into(), path.clone());
 
-        store.finish(3, url, Some(path.clone()), false);
+        let id = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap().id;
+        store.apply_state(id, "Interrumpida", Some(path.clone()), 0, 0, false);
 
         let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
-        assert_eq!(entry.status, "Fallida");
+        assert_eq!(entry.status, "Interrumpida");
         let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
