@@ -1967,10 +1967,7 @@ fn is_localhost_address(value: &str) -> bool {
 
 fn to_url(input: &str, prefs: &Preferences) -> String {
     let value = input.trim();
-    if value.starts_with("http://")
-        || value.starts_with("https://")
-        || value.starts_with("about:")
-    {
+    if value.starts_with("http://") || value.starts_with("https://") || value.starts_with("about:") {
         value.to_string()
     } else if is_localhost_address(value) {
         format!("http://{value}")
