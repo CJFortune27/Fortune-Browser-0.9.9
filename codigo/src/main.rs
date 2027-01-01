@@ -46,7 +46,6 @@ const NEW_TAB_URL: &str = "fortune://newtab";
 const MAX_WALLPAPER_DATA_URL: usize = 6 * 1024 * 1024;
 const PROTON_POPUP_URL: &str = "chrome-extension://jplgfhpmjnbigmhklmmbgecoobifkmpa/popup.html";
 
-
 #[cfg(target_os = "windows")]
 #[repr(C)]
 struct OpenFileNameW {
@@ -93,16 +92,20 @@ fn choose_download_path(owner: isize, suggested: &Path) -> Option<PathBuf> {
     let mut file_buffer = vec![0u16; 32_768];
     if let Some(name) = suggested.file_name() {
         let suggested_name: Vec<u16> = name.encode_wide().collect();
-        let copy_len = suggested_name.len().min(file_buffer.len().saturating_sub(1));
+        let copy_len = suggested_name
+            .len()
+            .min(file_buffer.len().saturating_sub(1));
         file_buffer[..copy_len].copy_from_slice(&suggested_name[..copy_len]);
     }
-    let initial_dir = suggested
-        .parent()
-        .filter(|path| path.is_dir())
-        .map(|path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
-    let extension = suggested.extension().map(|value| {
-        value.encode_wide().chain([0]).collect::<Vec<_>>()
+    let initial_dir = suggested.parent().filter(|path| path.is_dir()).map(|path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
     });
+    let extension = suggested
+        .extension()
+        .map(|value| value.encode_wide().chain([0]).collect::<Vec<_>>());
     let initial_dir_ptr = initial_dir
         .as_ref()
         .map_or(std::ptr::null(), |value| value.as_ptr());
@@ -125,8 +128,7 @@ fn choose_download_path(owner: isize, suggested: &Path) -> Option<PathBuf> {
         initial_dir: initial_dir_ptr,
         title: title.as_ptr(),
         // Explorer-style dialog, existing folders only, and an overwrite prompt.
-        flags: 0x0000_0002 | 0x0000_0004 | 0x0000_0008 | 0x0000_0800 | 0x0008_0000
-            | 0x0080_0000,
+        flags: 0x0000_0002 | 0x0000_0004 | 0x0000_0008 | 0x0000_0800 | 0x0008_0000 | 0x0080_0000,
         file_offset: 0,
         file_extension: 0,
         default_extension: extension_ptr,
