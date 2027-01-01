@@ -3,7 +3,7 @@ name: Build Fortune Browser for Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, release/1.0.0-prep]
     tags: ['v*']
   pull_request:
     branches: [main, master]
