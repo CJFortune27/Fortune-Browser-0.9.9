@@ -12,6 +12,7 @@ Esta compilación es una vista previa técnica. No representa todavía el lanzam
 - Sugerencias de la barra de direcciones basadas en historial y marcadores.
 - Favicons reales por pestaña, obtenidos desde la API nativa de WebView2.
 - Gestor de descargas con búsqueda, filtros por estado, tarjetas de progreso y acciones rápidas; el desplegable compacto usa controles en línea.
+- Extracción del almacenamiento y estado de descargas a `downloads.rs`, reduciendo responsabilidades de `main.rs` sin cambiar el flujo COM de WebView2.
 - Ventanas emergentes con límites más compactos, respetando mejor el tamaño solicitado por la página y el espacio disponible del monitor.
 - Instalador Inno Setup por usuario, con AppId estable para futuras actualizaciones y sin borrar el perfil de datos al instalar o desinstalar.
 - Modo privado con perfil WebView2 temporal independiente, datos de sesión no persistentes, historial separado y limpieza al cerrar la última pestaña y terminar descargas activas.

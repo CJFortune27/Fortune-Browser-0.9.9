@@ -1064,8 +1064,11 @@ function renderDownloads(entries,targetId='downloadList',limit=Infinity){
     const empty=document.createElement('div');empty.className=targetId==='downloadList'?'download-empty':'empty-state';
     if(targetId==='downloadList'){
       const icon=document.createElement('span');icon.className='download-empty-icon';icon.textContent='↓';
-      const title=document.createElement('strong');title.textContent='Aún no hay descargas';
-      const detail=document.createElement('small');detail.textContent='Los archivos que descargues aparecerán aquí.';
+      const filteredOut=all.length>0&&(searchValue.length>0||statusFilter!=='all');
+      const title=document.createElement('strong');
+      title.textContent=filteredOut?'No hay resultados':'Aún no hay descargas';
+      const detail=document.createElement('small');
+      detail.textContent=filteredOut?'Prueba con otros términos o cambia el filtro de estado.':'Los archivos que descargues aparecerán aquí.';
       empty.append(icon,title,detail);
     }else{empty.textContent=all.length?'No hay descargas que coincidan con los filtros.':'Todavía no hay descargas.'}
     box.appendChild(empty);return;
