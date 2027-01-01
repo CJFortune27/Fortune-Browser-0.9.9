@@ -4420,8 +4420,14 @@ mod stabilization_tests {
             navigation::validated_launch_url("http://example.com").as_deref(),
             Some("http://example.com/")
         );
-        assert_eq!(navigation::validated_launch_url("file:///C:/secret.txt"), None);
-        assert_eq!(navigation::validated_launch_url("javascript:alert(1)"), None);
+        assert_eq!(
+            navigation::validated_launch_url("file:///C:/secret.txt"),
+            None
+        );
+        assert_eq!(
+            navigation::validated_launch_url("javascript:alert(1)"),
+            None
+        );
         assert_eq!(navigation::validated_launch_url("not a URL"), None);
         assert_eq!(
             navigation::validated_launch_url(&"https://example.com/".repeat(300)),
