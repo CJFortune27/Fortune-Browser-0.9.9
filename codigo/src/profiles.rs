@@ -458,7 +458,12 @@ impl ProfileStore {
         Ok(())
     }
 
-    pub(super) fn switch(&mut self, data_dir: &Path, id: &str, prefs: &mut Preferences) -> Result<(), String> {
+    pub(super) fn switch(
+        &mut self,
+        data_dir: &Path,
+        id: &str,
+        prefs: &mut Preferences,
+    ) -> Result<(), String> {
         if !self.profiles.iter().any(|profile| profile.id == id) {
             return Err("No se encontró ese perfil local.".into());
         }
@@ -472,7 +477,11 @@ impl ProfileStore {
         Ok(())
     }
 
-    pub(super) fn logout(&mut self, data_dir: &Path, prefs: &mut Preferences) -> Result<(), String> {
+    pub(super) fn logout(
+        &mut self,
+        data_dir: &Path,
+        prefs: &mut Preferences,
+    ) -> Result<(), String> {
         let previous = self.active_id.clone();
         self.active_id = None;
         if let Err(error) = self.save(data_dir) {
@@ -494,7 +503,6 @@ pub(super) const THEMES: [&str; 14] = ["wine", "midnight", "ocean", "light", "mi
 pub(super) fn is_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
-
 
 pub(super) fn is_allowed_wallpaper(value: &str) -> bool {
     value.starts_with("data:image/png;base64,")
@@ -527,4 +535,3 @@ pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     }
     Some(output)
 }
-
