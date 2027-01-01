@@ -62,6 +62,10 @@ jobs:
       - name: Test WhatsApp JavaScript and generated bundle
         working-directory: codigo/web
         run: npm test
+      - name: Validate embedded toolbar scripts
+        shell: pwsh
+        run: |
+          node -e "const fs=require('node:fs'); for(const file of ['codigo/src/ui.html','codigo/src/downloads_popup.html']) { const html=fs.readFileSync(file,'utf8'); const parts=html.split('<script'); for(let i=1;i<parts.length;i++) { const gt=parts[i].indexOf('>'), end=parts[i].indexOf('</script>'); if(gt<0||end<0) continue; const code=parts[i].slice(gt+1,end); if(!code.trim()) continue; try { new Function(code); } catch(error) { console.error(file+' inline script '+i+': '+error.message); process.exitCode=1; } } }"
 
       - name: Install stable Rust for MSVC
         uses: dtolnay/rust-toolchain@stable

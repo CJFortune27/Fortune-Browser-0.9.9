@@ -13,8 +13,8 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
-use windows_core::{Interface, PCWSTR, PWSTR};
+use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use windows_core::{Interface, PCWSTR, PWSTR, BOOL};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
 const BAR: f64 = 78.0;
@@ -500,6 +500,8 @@ enum Msg {
     DialogDone(bool, String),
     Wa(String),
     ProtonLostFocus,
+    DownloadsPopupDismiss,
+    DownloadsPopupReady,
     Ui(String),
     Url(u32, String),
     SourceUrl(u32, String),
@@ -508,6 +510,9 @@ enum Msg {
     Open(String),
     Count,
     DownloadsChanged,
+    DownloadStateChanged(u64, String, Option<PathBuf>, u64, u64, bool),
+    DownloadProgress(u64, u64, u64),
+    DownloadToast(String, bool),
     PermissionResult(String),
 }
 
@@ -775,11 +780,14 @@ impl BrowserData {
 #[derive(Clone)]
 struct DownloadEntry {
     id: u64,
+    tab_id: u32,
     url: String,
     path: String,
     status: String,
     received_bytes: u64,
     total_bytes: u64,
+    can_resume: bool,
+    operation_attached: bool,
 }
 
 struct DownloadStore {
@@ -807,10 +815,14 @@ impl DownloadStore {
                             item.get("status").and_then(|v| v.as_str()),
                         ) {
                             entries.push_back(DownloadEntry {
-                                id, url: url.to_string(), path: path.to_string(),
+                                id,
+                                tab_id: item.get("tab_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                                url: url.to_string(), path: path.to_string(),
                                 status: if status == "En curso" || status == "Pausada" { "Interrumpida".into() } else { status.to_string() },
                                 received_bytes: item.get("received_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
                                 total_bytes: item.get("total_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                                can_resume: false,
+                                operation_attached: false,
                             });
                         }
                     }
@@ -847,35 +859,24 @@ impl DownloadStore {
         self.downloads_dir.join(format!("{stem}-{}{}", self.next_id, extension))
     }
 
-    fn start(&mut self, url: String, path: PathBuf) {
-        let entry = DownloadEntry { id: self.next_id, url, path: path.to_string_lossy().to_string(), status: "En curso".into(), received_bytes: 0, total_bytes: 0 };
+    fn start(&mut self, tab_id: u32, url: String, path: PathBuf) {
+        let entry = DownloadEntry { id: self.next_id, tab_id, url, path: path.to_string_lossy().to_string(), status: "En curso".into(), received_bytes: 0, total_bytes: 0, can_resume: false, operation_attached: false };
         self.next_id = self.next_id.saturating_add(1);
         self.entries.push_front(entry);
         self.trim_finished();
         self.save();
     }
 
-    fn finish(&mut self, url: &str, path: Option<PathBuf>, success: bool) {
-        let path_string = path.map(|value| value.to_string_lossy().to_string());
-        // Prioriza la ruta de destino para no confundir dos descargas simultaneas
-        // del mismo URL. Si el runtime no devuelve ruta, utiliza la URL como respaldo.
-        let matching_index = path_string.as_ref()
-            .and_then(|target| self.entries.iter().position(|entry| {
-                (entry.status == "En curso" || entry.status == "Pausada")
-                    && entry.path.as_str() == target.as_str()
-            }))
-            .or_else(|| self.entries.iter().position(|entry| {
-                (entry.status == "En curso" || entry.status == "Pausada") && entry.url == url
-            }));
-        if let Some(index) = matching_index {
-            let mut finished_id = None;
-            if let Some(entry) = self.entries.get_mut(index) {
-                if let Some(path) = path_string { entry.path = path; }
-                entry.status = if success { "Completada" } else { "Fallida" }.into();
-                if success && entry.total_bytes > 0 { entry.received_bytes = entry.total_bytes; }
-                finished_id = Some(entry.id);
-            }
-            if let Some(id) = finished_id { self.operations.remove(&id); }
+    fn apply_state(&mut self, id: u64, status: &str, path: Option<PathBuf>, received: u64, total: u64, can_resume: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            if let Some(path) = path { entry.path = path.to_string_lossy().to_string(); }
+            entry.status = status.to_string();
+            entry.received_bytes = received;
+            entry.total_bytes = total;
+            entry.can_resume = status == "Pausada" || (status == "Interrumpida" && can_resume);
+            if status == "Completada" && total > 0 { entry.received_bytes = total; }
+            if status == "En curso" { entry.can_resume = false; }
+            if !should_retain_download_operation(status, entry.can_resume) { self.operations.remove(&id); }
         }
         self.trim_finished();
         self.save();
@@ -884,7 +885,7 @@ impl DownloadStore {
     fn trim_finished(&mut self) {
         while self.entries.len() > 50 {
             let oldest_finished = self.entries.iter().rposition(|entry| {
-                entry.status != "En curso" && entry.status != "Pausada"
+                entry.status != "En curso" && entry.status != "Pausada" && !entry.can_resume
             });
             if let Some(index) = oldest_finished {
                 self.entries.remove(index);
@@ -898,41 +899,54 @@ impl DownloadStore {
 
     fn save(&self) {
         let value = self.entries.iter().map(|entry| serde_json::json!({
-            "id": entry.id, "url": entry.url, "path": entry.path, "status": entry.status,
-            "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes,
+            "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "status": entry.status,
+            "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes, "can_resume": entry.can_resume,
         })).collect::<Vec<_>>();
         if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = fs::write(&self.history_path, bytes); }
     }
 
     fn snapshot(&self) -> Vec<serde_json::Value> {
         self.entries.iter().map(|entry| serde_json::json!({
-            "id": entry.id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
+            "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
             "status": entry.status,
-            "received": entry.received_bytes, "total": entry.total_bytes,
+            "received": entry.received_bytes, "total": entry.total_bytes, "canResume": entry.can_resume,
             "percent": if entry.total_bytes > 0 { (entry.received_bytes.saturating_mul(100) / entry.total_bytes).min(100) } else { 0 },
         })).collect()
     }
 
-    fn active_id_for_download(&self, url: &str, path: &str) -> Option<u64> {
-        self.entries.iter()
-            .find(|entry| entry.status == "En curso" && !path.is_empty() && entry.path == path)
-            .or_else(|| self.entries.iter().find(|entry| entry.status == "En curso" && entry.url == url))
-            .map(|entry| entry.id)
+    fn active_id_for_download(&self, tab_id: u32, url: &str, path: &str) -> Option<u64> {
+        let exact_path = self.entries.iter().find(|entry| {
+            entry.tab_id == tab_id && entry.status == "En curso" && !entry.operation_attached && !path.is_empty() && entry.path == path
+        });
+        exact_path.or_else(|| {
+            // DownloadStarting llega en serie en el hilo COM. Si no hay ruta,
+            // se asigna la siguiente entrada aún no vinculada de esa URL.
+            self.entries.iter().find(|entry| {
+                entry.tab_id == tab_id && entry.status == "En curso"
+                    && !entry.operation_attached && entry.url == url
+            })
+        }).map(|entry| entry.id)
+    }
+
+    fn has_active_for_tab(&self, tab_id: u32) -> bool {
+        self.entries.iter().any(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume))
     }
 
     fn register_operation(&mut self, id: u64, operation: ICoreWebView2DownloadOperation) {
         self.operations.insert(id, operation);
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) { entry.operation_attached = true; }
+    }
+
+    #[cfg(test)]
+    fn mark_operation_attached(&mut self, id: u64) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) { entry.operation_attached = true; }
     }
 
     fn pause(&mut self, id: u64) -> bool {
         let succeeded = self.operations.get(&id)
             .map(|operation| unsafe { operation.Pause().is_ok() })
             .unwrap_or(false);
-        if succeeded {
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = "Pausada".into();
-            }
-        }
+        // StateChanged confirma la pausa; Pause() por sí solo no fija el estado.
         succeeded
     }
 
@@ -940,11 +954,7 @@ impl DownloadStore {
         let succeeded = self.operations.get(&id)
             .map(|operation| unsafe { operation.Resume().is_ok() })
             .unwrap_or(false);
-        if succeeded {
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = "En curso".into();
-            }
-        }
+        // StateChanged confirma el retorno a IN_PROGRESS; la operación se conserva.
         succeeded
     }
 
@@ -952,14 +962,7 @@ impl DownloadStore {
         let succeeded = self.operations.get(&id)
             .map(|operation| unsafe { operation.Cancel().is_ok() })
             .unwrap_or(false);
-        if succeeded {
-            self.operations.remove(&id);
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = "Cancelada".into();
-            }
-            self.trim_finished();
-            self.save();
-        }
+        // Cancel() es asíncrono. StateChanged confirmará USER_CANCELED.
         succeeded
     }
 
@@ -975,7 +978,7 @@ impl DownloadStore {
     }
 
     fn clear_finished(&mut self) {
-        self.entries.retain(|entry| entry.status == "En curso" || entry.status == "Pausada");
+        self.entries.retain(|entry| entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume);
         self.save();
     }
 }
@@ -983,12 +986,12 @@ impl DownloadStore {
 fn attach_download_progress(
     view: &ICoreWebView2,
     store: Rc<RefCell<DownloadStore>>,
-    changed: Rc<dyn Fn()>,
+    tab_id: u32,
+    proxy: tao::event_loop::EventLoopProxy<Msg>,
 ) -> windows_core::Result<()> {
     unsafe {
         let view4 = view.cast::<ICoreWebView2_4>()?;
         let progress_store = store.clone();
-        let progress_changed = changed.clone();
         let starting = DownloadStartingEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let operation = unsafe { args.DownloadOperation()? };
@@ -1001,14 +1004,16 @@ fn attach_download_progress(
             let url = unsafe { webview2_com::take_pwstr(uri) };
             let result_path = unsafe { webview2_com::take_pwstr(result_path) };
             let Some(download_id) = progress_store.try_borrow().ok()
-                .and_then(|store| store.active_id_for_download(&url, &result_path)) else {
+                .and_then(|store| store.active_id_for_download(tab_id, &url, &result_path)) else {
                 return Ok(());
             };
             if let Ok(mut store) = progress_store.try_borrow_mut() {
                 store.register_operation(download_id, operation.clone());
             }
-            let bytes_store = progress_store.clone();
-            let bytes_changed = progress_changed.clone();
+
+            // Los callbacks COM solo envían datos al event loop. No capturan el
+            // DownloadStore para evitar ciclos de referencias con la operación.
+            let bytes_proxy = proxy.clone();
             let bytes_handler = BytesReceivedChangedEventHandler::create(Box::new(move |sender, _| {
                 if let Some(operation) = sender {
                     let mut received = 0i64;
@@ -1017,20 +1022,96 @@ fn attach_download_progress(
                         operation.BytesReceived(&mut received)?;
                         operation.TotalBytesToReceive(&mut total)?;
                     }
-                    if let Ok(mut store) = bytes_store.try_borrow_mut() {
-                        store.update_progress(download_id, received.max(0) as u64, total.max(0) as u64);
-                    }
-                    bytes_changed();
+                    let _ = bytes_proxy.send_event(Msg::DownloadProgress(
+                        download_id, received.max(0) as u64, total.max(0) as u64
+                    ));
                 }
                 Ok(())
             }));
-            let mut token = 0i64;
-            unsafe { operation.add_BytesReceivedChanged(&bytes_handler, &mut token)?; }
+            let mut bytes_token = 0i64;
+            unsafe { operation.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token)?; }
+
+            let state_proxy = proxy.clone();
+            let state_handler = StateChangedEventHandler::create(Box::new(move |sender, _| {
+                let Some(operation) = sender else { return Ok(()) };
+                let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                unsafe { operation.State(&mut state)?; }
+                let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+                if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                    unsafe { operation.InterruptReason(&mut reason)?; }
+                }
+                if let Some(status) = download_status_from_webview_state(state, reason) {
+                    let mut path = PWSTR::null();
+                    let mut received = 0i64;
+                    let mut total = 0i64;
+                    let mut can_resume = BOOL(0);
+                    unsafe {
+                        let _ = operation.ResultFilePath(&mut path);
+                        let _ = operation.BytesReceived(&mut received);
+                        let _ = operation.TotalBytesToReceive(&mut total);
+                        if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                            let _ = operation.CanResume(&mut can_resume);
+                        }
+                    }
+                    let path = unsafe { webview2_com::take_pwstr(path) };
+                    let path = if path.is_empty() { None } else { Some(PathBuf::from(path)) };
+                    let can_resume = status == "Pausada" || (status == "Interrumpida" && can_resume.as_bool());
+                    let _ = state_proxy.send_event(Msg::DownloadStateChanged(
+                        download_id, status.to_string(), path,
+                        received.max(0) as u64, total.max(0) as u64, can_resume
+                    ));
+                }
+                Ok(())
+            }));
+            let mut state_token = 0i64;
+            unsafe { operation.add_StateChanged(&state_handler, &mut state_token)?; }
             Ok(())
         }));
         let mut token = 0i64;
         view4.add_DownloadStarting(&starting, &mut token)
     }
+}
+
+fn should_retain_download_operation(status: &str, can_resume: bool) -> bool {
+    status == "En curso" || status == "Pausada" || can_resume
+}
+
+fn download_status_from_webview_state(
+    state: COREWEBVIEW2_DOWNLOAD_STATE,
+    reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+) -> Option<&'static str> {
+    if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+        Some("En curso")
+    } else if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+        Some("Completada")
+    } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+        if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
+            Some("Pausada")
+        } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+            Some("Cancelada")
+        } else {
+            Some("Interrumpida")
+        }
+    } else {
+        None
+    }
+}
+
+fn mute_and_pause_media(view: &WebView) {
+    unsafe {
+        if let Ok(core8) = view.webview().cast::<ICoreWebView2_8>() {
+            let _ = core8.SetIsMuted(true);
+        }
+    }
+    let _ = view.evaluate_script("(()=>{document.querySelectorAll('audio,video').forEach(m=>{try{m.pause();m.muted=true}catch(_){}})})()");
+}
+
+fn download_toast_script(message: &str, failed: bool) -> String {
+    let message = serde_json::to_string(message).unwrap_or_else(|_| "\\\"Descarga\\\"".into());
+    let border = if failed { "#d65b5b" } else { "#7b8798" };
+    // Popover entra en el top layer del documento y puede superponerse al
+    // elemento <video> que está en fullscreen, a diferencia de un z-index normal.
+    format!(r#"(()=>{{const id='__fortune_download_toast';let host=document.getElementById(id);if(!host){{host=document.createElement('div');host.id=id;host.setAttribute('popover','manual');host.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none;border:0;padding:0;margin:0;background:transparent;overflow:visible';document.documentElement.appendChild(host);host.attachShadow({{mode:'open'}});try{{if(host.matches(':popover-open'))host.hidePopover();host.showPopover()}}catch(_){{}}}}else{{try{{if(host.matches(':popover-open'))host.hidePopover();host.showPopover()}}catch(_){{}}}}const root=host.shadowRoot;const item=document.createElement('div');item.textContent={message};item.style.cssText='font:13px Segoe UI, sans-serif;color:#f5f5f5;background:rgba(28,30,36,.96);border:1px solid {border};border-radius:9px;padding:10px 14px;box-shadow:0 5px 22px rgba(0,0,0,.35);margin-bottom:7px;max-width:340px;opacity:0;transform:translateY(-5px);transition:opacity .16s,transform .16s';root.appendChild(item);requestAnimationFrame(()=>{{item.style.opacity='1';item.style.transform='translateY(0)'}});setTimeout(()=>{{item.style.opacity='0';item.style.transform='translateY(-5px)';setTimeout(()=>item.remove(),180)}},3600)}})()"#)
 }
 
 fn open_downloads_folder(downloads_dir: &Path) {
@@ -1174,6 +1255,8 @@ fn update_bounds(window: &Window, bar: &WebView, tabs: &[Tab], current: usize, e
     }
 }
 
+// Los clics en la página activa cierran el desplegable mediante IPC, nunca por LostFocus.
+const DOWNLOADS_PAGE_DISMISS_SCRIPT: &str = r#"document.addEventListener('pointerdown',()=>{try{window.ipc?.postMessage('downloads-page-pointerdown')}catch(_){}},true);"#;
 // Solo actúa mientras se reproduce un anuncio; sin temporizadores.
 const YT_SKIP: &str = r#"if(!window.__fy){window.__fy=1;document.addEventListener('timeupdate',e=>{const v=e.target;if(!v.closest('.ad-showing'))return;document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern')?.click();if(isFinite(v.duration))v.currentTime=v.duration},true)}"#;
 
@@ -1192,6 +1275,50 @@ fn proton_popup_bounds(window: &Window, argument: &str) -> Rect {
         position: LogicalPosition::new(x, y).into(),
         size: LogicalSize::new(width, height).into(),
     }
+}
+
+fn downloads_popup_geometry(size: LogicalSize<f64>, requested_x: f64, requested_y: f64) -> (f64, f64, f64, f64) {
+    // Coordenadas y dimensiones en DIP: Wry aplica el DPI al crear el Rect físico.
+    let horizontal_margin = 8.0_f64.min(size.width.max(0.0) / 2.0);
+    let vertical_margin = 8.0_f64.min(size.height.max(0.0) / 2.0);
+    let width = (size.width - horizontal_margin * 2.0).clamp(0.0, 360.0);
+    let x = requested_x.clamp(horizontal_margin, (size.width - width - horizontal_margin).max(horizontal_margin));
+    let minimum_height = 120.0_f64.min((size.height - vertical_margin * 2.0).max(0.0));
+    let max_y = (size.height - vertical_margin - minimum_height).max(vertical_margin);
+    let y = requested_y.clamp(vertical_margin, max_y);
+    let available_height = (size.height - y - vertical_margin).max(0.0);
+    let height = available_height.min(380.0).max(minimum_height);
+    (x, y, width, height)
+}
+
+fn downloads_popup_bounds(window: &Window, argument: &str) -> Rect {
+    let values: Vec<f64> = argument.split_whitespace()
+        .filter_map(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .collect();
+    let size: LogicalSize<f64> = window.inner_size().to_logical(window.scale_factor());
+    let requested_x = values.first().copied().unwrap_or(size.width - 368.0);
+    let requested_y = values.get(1).copied().unwrap_or(BAR - 4.0);
+    let (x, y, width, height) = downloads_popup_geometry(size, requested_x, requested_y);
+    Rect {
+        position: LogicalPosition::new(x, y).into(),
+        size: LogicalSize::new(width, height).into(),
+    }
+}
+
+fn build_downloads_popup_html(theme: &str, accent: &str, downloads: &[serde_json::Value]) -> String {
+    let config = serde_json::json!({
+        "theme": theme,
+        "accent": accent,
+        "downloads": downloads,
+    }).to_string()
+        // El JSON se inserta en un <script>; neutraliza cierres de etiqueta en nombres/rutas.
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    include_str!("downloads_popup.html")
+        .replace("/*__THEME_JS__*/", include_str!("theme.js"))
+        .replace("__POPUP_CONFIG__", &config)
 }
 
 fn tab_record(tab: &Tab) -> serde_json::Value {
@@ -1320,12 +1447,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Vista WebView2 flotante, alojada dentro de la ventana principal como desplegable.
     // Reutiliza el entorno/perfil que ya tiene instalada la extensión Proton.
     let mut proton_popup: Option<WebView> = None;
+    // El panel de descargas es una WebView hija efímera e independiente.
+    let mut downloads_popup: Option<WebView> = None;
     // Some(estaba_maximizada) mientras se está en pantalla completa.
     let mut fullscreen: Option<bool> = None;
     let proxy = events.create_proxy();
     let permission_proxy = proxy.clone();
     // Conserva una copia para los callbacks del desplegable fuera de make_tab.
     let proton_popup_proxy = proxy.clone();
+    let downloads_popup_proxy = proxy.clone();
+    let downloads_popup_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let page_downloads_popup_active = downloads_popup_active.clone();
     let shared_state = state.clone();
     let shared_downloads = downloads.clone();
     let shared_preferences = preferences.clone();
@@ -1335,8 +1467,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         url: &str,
         area: Rect,
     | -> Result<WebView, Box<dyn std::error::Error>> {
-        let (p_nav, p_title, p_open, p_blocked, p_finished, p_download_start, p_download_finish) = (
-            proxy.clone(),
+        let (p_nav, p_title, p_open, p_blocked, p_finished, p_download_start) = (
             proxy.clone(),
             proxy.clone(),
             proxy.clone(),
@@ -1344,9 +1475,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             proxy.clone(),
             proxy.clone(),
         );
+        let page_pointer_proxy = proxy.clone();
+        let page_escape_proxy = proxy.clone();
+        let page_popup_active = page_downloads_popup_active.clone();
         let nav_state = shared_state.clone();
         let download_store_start = shared_downloads.clone();
-        let download_store_finish = shared_downloads.clone();
         let is_new_tab = url == NEW_TAB_URL;
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_additional_browser_args(&tab_args)
@@ -1355,7 +1488,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Todas las vistas comparten el mismo WebContext/perfil que la barra.
             // WebView2 exige que AreBrowserExtensionsEnabled tenga el mismo valor
             // para cada vista que reutiliza ese directorio de datos.
-            .with_browser_extensions_enabled(true);
+            .with_browser_extensions_enabled(true)
+            .with_initialization_script(DOWNLOADS_PAGE_DISMISS_SCRIPT)
+            .with_ipc_handler(move |request| {
+                if request.into_body() == "downloads-page-pointerdown" {
+                    let _ = page_pointer_proxy.send_event(Msg::DownloadsPopupDismiss);
+                }
+            });
         if is_new_tab {
             let html = build_new_tab_html(&shared_preferences.borrow());
             builder = builder.with_html(html);
@@ -1384,17 +1523,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_download_started_handler(move |url, path| {
                 let destination = download_store_start.borrow().destination(&url, path);
                 *path = destination.clone();
-                download_store_start.borrow_mut().start(url, destination);
+                download_store_start.borrow_mut().start(id, url, destination.clone());
+                let name = destination.file_name().map(|value| value.to_string_lossy().to_string()).unwrap_or_else(|| "archivo".into());
+                let _ = p_download_start.send_event(Msg::DownloadToast(format!("Descarga iniciada: {name}"), false));
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
-            .with_download_completed_handler(move |url, path, success| {
-                if let Ok(mut store) = download_store_finish.try_borrow_mut() {
-                    store.finish(&url, path, success);
-                }
-                let _ = p_download_finish.send_event(Msg::DownloadsChanged);
-            })
             .build_as_child(parent)?;
+
+        // Escape en la página cierra el desplegable solo cuando está abierto.
+        unsafe {
+            let controller = page.controller();
+            let popup_active = page_popup_active.clone();
+            let mut escape_token = Default::default();
+            let escape_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                let mut key = 0u32;
+                unsafe {
+                    args.KeyEventKind(&mut kind)?;
+                    args.VirtualKey(&mut key)?;
+                }
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    && key == 0x1B
+                    && popup_active.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    unsafe { args.SetHandled(true)?; }
+                    let _ = page_escape_proxy.send_event(Msg::DownloadsPopupDismiss);
+                }
+                Ok(())
+            }));
+            let _ = controller.add_AcceleratorKeyPressed(&escape_handler, &mut escape_token);
+        }
 
         shield::attach(
             &page.environment(),
@@ -1407,11 +1567,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         win::attach(&page, id, p_open)?;
         attach_source_tracking(&page, id, proxy.clone());
-        let progress_proxy = proxy.clone();
-        let progress_changed: Rc<dyn Fn()> = Rc::new(move || {
-            let _ = progress_proxy.send_event(Msg::DownloadsChanged);
-        });
-        let _ = attach_download_progress(&page.webview(), shared_downloads.clone(), progress_changed);
+        let _ = attach_download_progress(&page.webview(), shared_downloads.clone(), id, proxy.clone());
         if !is_new_tab {
             page.load_url(url)?;
         }
@@ -1427,6 +1583,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         used: 0,
     }];
     tabs[0].view = Some(make_tab(&window, 0, &home, body)?);
+    let mut detached_download_tabs: Vec<(u32, WebView)> = Vec::new();
     let (mut current, mut next_id, mut clock) = (0usize, 1u32, 0u64);
     let mut panel = {
         let prefs = preferences.borrow();
@@ -1440,11 +1597,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut loading = std::collections::HashSet::<u32>::new();
     events.run(move |event, target, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = if download_refresh_pending {
+            ControlFlow::WaitUntil(last_download_refresh + Duration::from_millis(250))
+        } else {
+            ControlFlow::Wait
+        };
         let previous_id = tabs[current].id;
 
         match event {
             Event::LoopDestroyed => {
+                downloads_popup.take();
+                downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                 windows.clear();
                 return;
             }
@@ -1452,7 +1615,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if count_refresh_pending && panel == "shield" {
                     count_refresh_pending = false;
                     last_shield_refresh = Instant::now();
-                } else if download_refresh_pending && panel == "downloads" {
+                } else if download_refresh_pending {
                     download_refresh_pending = false;
                     last_download_refresh = Instant::now();
                 } else {
@@ -1475,8 +1638,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 *control_flow = ControlFlow::Exit;
                 return;
             }
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+            Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
+                // En Windows una ventana minimizada informa un área cliente de 0×0.
+                if (window.is_minimized() || size.width == 0 || size.height == 0) && downloads_popup.take().is_some() {
+                    downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                    let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                }
                 update_bounds(&window, &bar, &tabs, current, !panel.is_empty());
+                if let Some(view) = downloads_popup.as_ref() { raise(view); }
                 return;
             }
             // F11 con el foco fuera de cualquier WebView2.
@@ -1570,8 +1739,45 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = bar.evaluate_script(&format!("window.permissionResult({payload})"));
                     return;
                 }
+                Msg::DownloadStateChanged(id, status, path, received, total, can_resume) => {
+                    let display_name = path.as_ref().and_then(|value| value.file_name()).map(|value| value.to_string_lossy().to_string())
+                        .or_else(|| downloads.borrow().path_for(id).and_then(|value| value.file_name().map(|name| name.to_string_lossy().to_string())))
+                        .unwrap_or_else(|| "archivo".into());
+                    downloads.borrow_mut().apply_state(id, &status, path, received, total, can_resume);
+                    if fullscreen.is_some() && status != "En curso" && status != "Pausada" {
+                        let failed = status == "Fallida" || status == "Interrumpida";
+                        let message = match status.as_str() {
+                            "Completada" => format!("Descarga completada: {display_name}"),
+                            "Cancelada" => format!("Descarga cancelada: {display_name}"),
+                            _ => format!("Descarga interrumpida: {display_name}"),
+                        };
+                        if let Some(view) = tabs.get(current).and_then(|tab| tab.view.as_ref()) {
+                            let _ = view.evaluate_script(&download_toast_script(&message, failed));
+                        }
+                    }
+                    download_refresh_pending = false;
+                    last_download_refresh = Instant::now();
+                }
+                Msg::DownloadProgress(id, received, total) => {
+                    downloads.borrow_mut().update_progress(id, received, total);
+                    let next_refresh = last_download_refresh + Duration::from_millis(250);
+                    if Instant::now() < next_refresh {
+                        download_refresh_pending = true;
+                        *control_flow = ControlFlow::WaitUntil(next_refresh);
+                        return;
+                    }
+                    download_refresh_pending = false;
+                    last_download_refresh = Instant::now();
+                }
+                Msg::DownloadToast(message, failed) => {
+                    if fullscreen.is_some() {
+                        if let Some(view) = tabs.get(current).and_then(|tab| tab.view.as_ref()) {
+                            let _ = view.evaluate_script(&download_toast_script(&message, failed));
+                        }
+                    }
+                    return;
+                }
                 Msg::DownloadsChanged => {
-                    if panel != "downloads" { return; }
                     let next_refresh = last_download_refresh + Duration::from_millis(250);
                     if Instant::now() < next_refresh {
                         download_refresh_pending = true;
@@ -1604,6 +1810,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let _ = bar.evaluate_script("window.protonPopupClosed()");
                 }
+                Msg::DownloadsPopupDismiss => {
+                    if downloads_popup.take().is_some() {
+                        downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                        let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                    }
+                    return;
+                }
+                Msg::DownloadsPopupReady => {}
                 Msg::Ui(message) => {
                     let (command, argument) = message.split_once(' ').unwrap_or((&message, ""));
                     let mut layout_changed = false;
@@ -1682,6 +1896,96 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(view) = proton_popup.as_ref() {
                                 let _ = view.set_visible(false);
                             }
+                        }
+                        "downloads-popup-open" => {
+                            downloads_popup_active.store(true, std::sync::atomic::Ordering::SeqCst);
+                            let bounds = downloads_popup_bounds(&window, argument);
+                            if let Some(view) = downloads_popup.as_ref() {
+                                let _ = view.set_bounds(bounds);
+                                let _ = view.set_visible(true);
+                                let _ = view.focus();
+                                raise(view);
+                            } else {
+                                let popup_html = {
+                                    let prefs = preferences.borrow();
+                                    let entries = downloads.borrow().snapshot();
+                                    build_downloads_popup_html(&prefs.theme, &prefs.accent, &entries)
+                                };
+                                let popup_ipc_proxy = downloads_popup_proxy.clone();
+                                let popup_ready_proxy = downloads_popup_proxy.clone();
+                                match WebViewBuilder::new()
+                                    .with_environment(bar.environment())
+                                    .with_browser_extensions_enabled(true)
+                                    .with_bounds(bounds)
+                                    .with_html(popup_html)
+                                    .with_on_page_load_handler(move |event, _url| {
+                                        if matches!(event, PageLoadEvent::Finished) {
+                                            let _ = popup_ready_proxy.send_event(Msg::DownloadsPopupReady);
+                                        }
+                                    })
+                                    .with_ipc_handler(move |request| {
+                                        let _ = popup_ipc_proxy.send_event(Msg::Ui(request.into_body()));
+                                    })
+                                    .build_as_child(&window)
+                                {
+                                    Ok(view) => {
+                                        let key_proxy = downloads_popup_proxy.clone();
+                                        unsafe {
+                                            let controller = view.controller();
+                                            let mut key_token = Default::default();
+                                            let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                                                let Some(args) = args else { return Ok(()) };
+                                                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                                                let mut key = 0u32;
+                                                unsafe {
+                                                    args.KeyEventKind(&mut kind)?;
+                                                    args.VirtualKey(&mut key)?;
+                                                }
+                                                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
+                                                    unsafe { args.SetHandled(true)?; }
+                                                    let _ = key_proxy.send_event(Msg::DownloadsPopupDismiss);
+                                                }
+                                                Ok(())
+                                            }));
+                                            let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
+                                        }
+                                        downloads_popup = Some(view);
+                                        if let Some(view) = downloads_popup.as_ref() {
+                                            let _ = view.set_visible(true);
+                                            let _ = view.focus();
+                                            raise(view);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                                        let message = serde_json::to_string(&format!("No se pudo abrir el panel de descargas: {error}"))
+                                            .unwrap_or_else(|_| "\"No se pudo abrir el panel de descargas\"".into());
+                                        let _ = bar.evaluate_script(&format!("window.downloadsPopupError({message})"));
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        "downloads-popup-position" => {
+                            if let Some(view) = downloads_popup.as_ref() {
+                                let _ = view.set_bounds(downloads_popup_bounds(&window, argument));
+                                let _ = view.set_visible(true);
+                                raise(view);
+                            }
+                            return;
+                        }
+                        "downloads-popup-close" => {
+                            downloads_popup.take();
+                            downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                            let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                            return;
+                        }
+                        "downloads-popup-manager" => {
+                            downloads_popup.take();
+                            downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                            let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                            panel = "downloads".into();
+                            layout_changed = true;
                         }
                         "exitfs" => { let _ = native_proxy.send_event(Msg::ExitFullscreen); }
                         "suggest" => {
@@ -1777,8 +2081,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "panel" => {
                             let requested = argument.trim();
-                            panel = if panel == requested || requested.is_empty() { String::new() } else { requested.to_string() };
-                            layout_changed = true;
+                            // Abrir el gestor completo sustituye al desplegable rápido.
+                            if requested == "downloads" {
+                                downloads_popup.take();
+                                downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+                                let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                            }
+                            // El desplegable rápido ya no forma parte del panel de la barra.
+                            if requested != "downloads-quick" {
+                                panel = if panel == requested || requested.is_empty() { String::new() } else { requested.to_string() };
+                                layout_changed = true;
+                            }
                         }
                         "bookmark-add" => {
                             if let Ok(mut data) = browser_data.try_borrow_mut() {
@@ -1911,7 +2224,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok(mut shield) = state.try_borrow_mut() {
                                     shield.remove_page(id);
                                 }
-                                tabs.remove(index);
+                                let removed_tab = tabs.remove(index);
+                                if downloads.borrow().has_active_for_tab(id) {
+                                    if let Some(view) = removed_tab.view {
+                                        // Silencia audio global y pausa los elementos multimedia HTML5,
+                                        // sin detener la navegación ni suspender el renderer.
+                                        mute_and_pause_media(&view);
+                                        let _ = view.set_visible(false);
+                                        detached_download_tabs.push((id, view));
+                                    }
+                                }
                                 if index < current {
                                     current -= 1;
                                 } else if index == current {
@@ -2095,6 +2417,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         // Cambio de pestaña: se suspende la anterior y se restaura o crea la nueva.
         let tab_changed = tabs[current].id != previous_id;
+        if tab_changed && downloads_popup.take().is_some() {
+            downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+        }
         if tab_changed {
             clock = clock.saturating_add(1);
             if let Some(previous) = tabs.iter_mut().find(|tab| tab.id == previous_id) {
@@ -2132,7 +2458,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let profiles_snapshot = profiles.borrow().list_json();
         let shield = state.borrow();
         let current_tab = &tabs[current];
-        let downloads_snapshot = if panel == "downloads" { downloads.borrow().snapshot() } else { Vec::new() };
+        let downloads_snapshot = downloads.borrow().snapshot();
         let bookmarks_snapshot = if panel == "bookmarks" { BrowserData::records_json(&browser_data.borrow().bookmarks) } else { Vec::new() };
         let history_snapshot = if panel == "history" { BrowserData::records_json(&browser_data.borrow().history) } else { Vec::new() };
         let data = serde_json::json!({
@@ -2152,11 +2478,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "googleOAuthConfigured": option_env!("FORTUNE_GOOGLE_CLIENT_ID").is_some(),
             "customIcon": data_dir.join("custom-icon.rgba").exists(),
             "shield": shield.snapshot(current_tab.id, &current_tab.url),
-            "downloads": downloads_snapshot,
+            "downloads": &downloads_snapshot,
             "bookmarks": bookmarks_snapshot,
             "history": history_snapshot,
         });
+        detached_download_tabs.retain(|(tab_id, _)| downloads.borrow().has_active_for_tab(*tab_id));
         let _ = bar.evaluate_script(&format!("render({data})"));
+        if let Some(view) = downloads_popup.as_ref() {
+            let popup_payload = serde_json::json!({
+                "downloads": &downloads_snapshot,
+                "theme": &preferences.theme,
+                "accent": &preferences.accent,
+            }).to_string();
+            let _ = view.evaluate_script(&format!("window.updateDownloadsPopup({popup_payload})"));
+            raise(view);
+        }
         count_refresh_pending = false;
         last_shield_refresh = Instant::now();
     });
@@ -2173,6 +2509,29 @@ mod stabilization_tests {
 
     fn tab(id: u32) -> Tab {
         Tab { id, url: format!("https://{id}.example"), title: format!("Tab {id}"), view: None, used: id as u64 }
+    }
+
+    #[test]
+    fn downloads_popup_geometry_stays_inside_client_area_at_common_windows_scales() {
+        for scale in [1.0_f64, 1.25, 1.5] {
+            let physical = tao::dpi::PhysicalSize::new((1920.0 * scale) as u32, (1080.0 * scale) as u32);
+            let logical_size: LogicalSize<f64> = physical.to_logical(scale);
+            let (x, y, width, height) = downloads_popup_geometry(logical_size, 1880.0, 1040.0);
+            assert!(x >= 0.0 && y >= 0.0);
+            assert!(width > 0.0 && height >= 120.0);
+            assert!(x + width <= logical_size.width + 0.01);
+            assert!(y + height <= logical_size.height + 0.01);
+        }
+    }
+
+    #[test]
+    fn downloads_popup_geometry_adapts_to_small_windows_without_overflow() {
+        let logical_size = LogicalSize::new(320.0, 180.0);
+        let (x, y, width, height) = downloads_popup_geometry(logical_size, 500.0, 500.0);
+        assert!(x >= 0.0 && y >= 0.0);
+        assert!(width > 0.0 && height >= 120.0);
+        assert!(x + width <= logical_size.width + 0.01);
+        assert!(y + height <= logical_size.height + 0.01);
     }
 
     #[test]
@@ -2224,6 +2583,184 @@ mod stabilization_tests {
         assert_eq!(data.history[0].title, "Recuperado");
         assert_eq!(data.history[0].visits, 3);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    fn test_download_store(label: &str) -> DownloadStore {
+        let dir = temporary_profile_dir(label);
+        DownloadStore {
+            entries: VecDeque::new(),
+            next_id: 1,
+            history_path: dir.join("downloads.json"),
+            downloads_dir: dir.join("Downloads"),
+            operations: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn download_owner_tab_id_survives_history_reload() {
+        let dir = temporary_profile_dir("download-owner-persist");
+        let mut store = DownloadStore {
+            entries: VecDeque::new(),
+            next_id: 1,
+            history_path: dir.join("downloads.json"),
+            downloads_dir: dir.join("Downloads"),
+            operations: HashMap::new(),
+        };
+        let path = dir.join("owned.bin");
+        store.start(27, "https://example.com/owned.bin".into(), path.clone());
+
+        let reloaded = DownloadStore::load(&dir);
+        let entry = reloaded.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(entry.tab_id, 27);
+        assert_eq!(entry.status, "Interrumpida");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn completion_matches_destination_when_two_downloads_share_url() {
+        let mut store = test_download_store("same-url");
+        let url = "https://example.com/archive.zip";
+        let first = std::env::temp_dir().join("fortune-download-first.zip");
+        let second = std::env::temp_dir().join("fortune-download-second.zip");
+        store.start(11, url.into(), first.clone());
+        store.start(12, url.into(), second.clone());
+
+        let first_id = store.entries.iter().find(|entry| entry.path == first.to_string_lossy().to_string()).unwrap().id;
+        store.apply_state(first_id, "Completada", Some(first.clone()), 100, 100, false);
+
+        let completed = store.entries.iter().find(|entry| entry.path == first.to_string_lossy().to_string()).unwrap();
+        let active = store.entries.iter().find(|entry| entry.path == second.to_string_lossy().to_string()).unwrap();
+        assert_eq!(completed.status, "Completada");
+        assert_eq!(active.status, "En curso");
+        assert_eq!(completed.tab_id, 11);
+        assert_eq!(active.tab_id, 12);
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
+    fn cancelled_same_url_completion_does_not_fail_another_download() {
+        let mut store = test_download_store("same-url-cancelled");
+        let url = "https://example.com/archive.zip";
+        let cancelled_path = std::env::temp_dir().join("fortune-download-cancelled.zip");
+        let active_path = std::env::temp_dir().join("fortune-download-still-active.zip");
+        // La segunda descarga se inicia última y ocupa la siguiente operación pendiente.
+        store.start(7, url.into(), active_path.clone());
+        store.start(7, url.into(), cancelled_path.clone());
+
+        // Simula dos DownloadStarting con la misma URL y sin ruta disponible:
+        // cada operación recibe un download_id interno distinto.
+        let cancelled_id = store.active_id_for_download(7, url, "").unwrap();
+        store.mark_operation_attached(cancelled_id);
+        let active_id = store.active_id_for_download(7, url, "").unwrap();
+        assert_ne!(cancelled_id, active_id);
+        store.mark_operation_attached(active_id);
+
+        // El StateChanged de la cancelada no usa URL ni ruta para encontrar la fila.
+        store.apply_state(cancelled_id, "Cancelada", None, 0, 0, false);
+
+        let cancelled = store.entries.iter().find(|entry| entry.path == cancelled_path.to_string_lossy().to_string()).unwrap();
+        let active = store.entries.iter().find(|entry| entry.path == active_path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(cancelled.status, "Cancelada");
+        assert_eq!(active.status, "En curso");
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
+    fn pause_and_resume_follow_state_changed_and_keep_operation_reusable() {
+        let mut store = test_download_store("pause-resume");
+        let path = std::env::temp_dir().join("fortune-download-pause-resume.bin");
+        store.start(9, "https://example.com/large.bin".into(), path.clone());
+        let id = store.entries.front().unwrap().id;
+
+        let paused = download_status_from_webview_state(
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,
+        );
+        assert_eq!(paused, Some("Pausada"));
+        store.apply_state(id, paused.unwrap(), Some(path.clone()), 40, 100, true);
+        assert_eq!(store.entries.front().unwrap().status, "Pausada");
+        assert!(store.entries.front().unwrap().can_resume);
+        assert!(store.has_active_for_tab(9));
+
+        // Resume() no cambia el estado local; el siguiente StateChanged sí.
+        let resumed = download_status_from_webview_state(
+            COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE,
+        );
+        assert_eq!(resumed, Some("En curso"));
+        store.apply_state(id, resumed.unwrap(), Some(path.clone()), 40, 100, false);
+        assert_eq!(store.entries.front().unwrap().status, "En curso");
+        assert!(!store.entries.front().unwrap().can_resume);
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
+    fn active_paused_and_resumable_downloads_keep_their_operations() {
+        assert!(should_retain_download_operation("En curso", false));
+        assert!(should_retain_download_operation("Pausada", false));
+        assert!(should_retain_download_operation("Interrumpida", true));
+        assert!(!should_retain_download_operation("Completada", false));
+        assert!(!should_retain_download_operation("Cancelada", false));
+        assert!(!should_retain_download_operation("Interrumpida", false));
+    }
+
+    #[test]
+    fn user_cancelled_and_user_paused_are_distinct_interrupt_reasons() {
+        assert_eq!(
+            download_status_from_webview_state(
+                COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
+            ),
+            Some("Cancelada")
+        );
+        assert_eq!(
+            download_status_from_webview_state(
+                COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,
+            ),
+            Some("Pausada")
+        );
+    }
+
+    #[test]
+    fn fullscreen_toast_uses_popover_top_layer_for_video_fullscreen() {
+        let script = download_toast_script("Descarga completada", false);
+        assert!(script.contains("setAttribute('popover','manual')"));
+        assert!(script.contains("showPopover()"));
+        assert!(script.contains("hidePopover()"));
+    }
+
+    #[test]
+    fn failed_completion_does_not_leave_download_in_progress() {
+        let mut store = test_download_store("failed");
+        let url = "https://example.com/file.bin";
+        let path = std::env::temp_dir().join("fortune-download-failed.bin");
+        store.start(3, url.into(), path.clone());
+
+        let id = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap().id;
+        store.apply_state(id, "Interrumpida", Some(path.clone()), 0, 0, false);
+
+        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(entry.status, "Interrumpida");
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
+    fn closing_download_owner_keeps_its_download_active() {
+        let mut store = test_download_store("tab-close");
+        let path = std::env::temp_dir().join("fortune-download-tab-close.bin");
+        let other_path = std::env::temp_dir().join("fortune-download-other-tab.bin");
+        store.start(42, "https://example.com/file.bin".into(), path.clone());
+        store.start(43, "https://example.com/other.bin".into(), other_path.clone());
+        // Cerrar la pestaña ya no cancela la descarga; la vista se conserva aparte.
+        assert!(store.has_active_for_tab(42));
+        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
+        let other = store.entries.iter().find(|entry| entry.path == other_path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(entry.status, "En curso");
+        assert_eq!(other.status, "En curso");
+        assert_eq!(other.tab_id, 43);
+        assert!(store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
     #[test]
