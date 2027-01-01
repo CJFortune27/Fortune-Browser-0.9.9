@@ -1640,7 +1640,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
                 // En Windows una ventana minimizada informa un área cliente de 0×0.
-                if (size.width == 0 || size.height == 0) && downloads_popup.take().is_some() {
+                if (window.is_minimized() || size.width == 0 || size.height == 0) && downloads_popup.take().is_some() {
                     downloads_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
                     let _ = bar.evaluate_script("window.downloadsPopupClosed()");
                 }
