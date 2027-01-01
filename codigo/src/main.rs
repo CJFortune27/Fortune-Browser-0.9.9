@@ -4071,7 +4071,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let preferences = preferences.borrow();
-        let profiles_snapshot = if current_tab.is_private { Vec::new() } else { profiles.borrow().list_json() };
+        let profiles_snapshot = if current_tab.is_private { serde_json::json!([]) } else { profiles.borrow().list_json() };
         let active_shield = shield_for_tab(current_tab.is_private);
         let shield = active_shield.borrow();
         let downloads_snapshot = downloads.borrow().snapshot(current_tab.is_private);
@@ -4413,18 +4413,18 @@ mod stabilization_tests {
     #[test]
     fn command_line_url_validation_accepts_only_http_and_https() {
         assert_eq!(
-            validated_launch_url("https://example.com/path").as_deref(),
+            navigation::validated_launch_url("https://example.com/path").as_deref(),
             Some("https://example.com/path")
         );
         assert_eq!(
-            validated_launch_url("http://example.com").as_deref(),
+            navigation::validated_launch_url("http://example.com").as_deref(),
             Some("http://example.com/")
         );
-        assert_eq!(validated_launch_url("file:///C:/secret.txt"), None);
-        assert_eq!(validated_launch_url("javascript:alert(1)"), None);
-        assert_eq!(validated_launch_url("not a URL"), None);
+        assert_eq!(navigation::validated_launch_url("file:///C:/secret.txt"), None);
+        assert_eq!(navigation::validated_launch_url("javascript:alert(1)"), None);
+        assert_eq!(navigation::validated_launch_url("not a URL"), None);
         assert_eq!(
-            validated_launch_url(&"https://example.com/".repeat(300)),
+            navigation::validated_launch_url(&"https://example.com/".repeat(300)),
             None
         );
     }
