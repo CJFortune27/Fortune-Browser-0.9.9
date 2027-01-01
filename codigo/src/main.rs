@@ -859,9 +859,9 @@ fn reorder_tabs(
 #[rustfmt::skip]
 mod media;
 mod proxy;
-mod rules;
 #[rustfmt::skip]
 mod wa;
+mod rules;
 mod win;
 
 enum Msg {
