@@ -1980,11 +1980,13 @@ fn attach_download_progress(
             let inserted = pending_saves
                 .try_borrow_mut()
                 .map(|mut items| {
-                    if items.contains_key(&download_id) {
-                        false
-                    } else {
-                        items.insert(download_id, pending);
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        items.entry(download_id)
+                    {
+                        entry.insert(pending);
                         true
+                    } else {
+                        false
                     }
                 })
                 .unwrap_or(false);
