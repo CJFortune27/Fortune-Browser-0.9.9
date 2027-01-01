@@ -2965,6 +2965,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 id,
                 url,
                 title: "Nueva pestaña".into(),
+                favicon_uri: None,
                 pinned: false,
                 audio_playing: false,
                 muted: false,
