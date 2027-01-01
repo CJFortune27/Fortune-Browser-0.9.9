@@ -2267,6 +2267,26 @@ mod stabilization_tests {
     }
 
     #[test]
+    fn download_owner_tab_id_survives_history_reload() {
+        let dir = temporary_profile_dir("download-owner-persist");
+        let mut store = DownloadStore {
+            entries: VecDeque::new(),
+            next_id: 1,
+            history_path: dir.join("downloads.json"),
+            downloads_dir: dir.join("Downloads"),
+            operations: HashMap::new(),
+        };
+        let path = dir.join("owned.bin");
+        store.start(27, "https://example.com/owned.bin".into(), path.clone());
+
+        let reloaded = DownloadStore::load(&dir);
+        let entry = reloaded.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(entry.tab_id, 27);
+        assert_eq!(entry.status, "Interrumpida");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn completion_matches_destination_when_two_downloads_share_url() {
         let mut store = test_download_store("same-url");
         let url = "https://example.com/archive.zip";
