@@ -508,6 +508,7 @@ enum Msg {
     Open(String),
     Count,
     DownloadsChanged,
+    DownloadFinished(String, Option<PathBuf>, bool),
     PermissionResult(String),
 }
 
@@ -775,6 +776,7 @@ impl BrowserData {
 #[derive(Clone)]
 struct DownloadEntry {
     id: u64,
+    tab_id: u32,
     url: String,
     path: String,
     status: String,
@@ -807,7 +809,9 @@ impl DownloadStore {
                             item.get("status").and_then(|v| v.as_str()),
                         ) {
                             entries.push_back(DownloadEntry {
-                                id, url: url.to_string(), path: path.to_string(),
+                                id,
+                                tab_id: item.get("tab_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                                url: url.to_string(), path: path.to_string(),
                                 status: if status == "En curso" || status == "Pausada" { "Interrumpida".into() } else { status.to_string() },
                                 received_bytes: item.get("received_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
                                 total_bytes: item.get("total_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
@@ -847,8 +851,8 @@ impl DownloadStore {
         self.downloads_dir.join(format!("{stem}-{}{}", self.next_id, extension))
     }
 
-    fn start(&mut self, url: String, path: PathBuf) {
-        let entry = DownloadEntry { id: self.next_id, url, path: path.to_string_lossy().to_string(), status: "En curso".into(), received_bytes: 0, total_bytes: 0 };
+    fn start(&mut self, tab_id: u32, url: String, path: PathBuf) {
+        let entry = DownloadEntry { id: self.next_id, tab_id, url, path: path.to_string_lossy().to_string(), status: "En curso".into(), received_bytes: 0, total_bytes: 0 };
         self.next_id = self.next_id.saturating_add(1);
         self.entries.push_front(entry);
         self.trim_finished();
@@ -898,7 +902,7 @@ impl DownloadStore {
 
     fn save(&self) {
         let value = self.entries.iter().map(|entry| serde_json::json!({
-            "id": entry.id, "url": entry.url, "path": entry.path, "status": entry.status,
+            "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "status": entry.status,
             "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes,
         })).collect::<Vec<_>>();
         if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = fs::write(&self.history_path, bytes); }
@@ -906,7 +910,7 @@ impl DownloadStore {
 
     fn snapshot(&self) -> Vec<serde_json::Value> {
         self.entries.iter().map(|entry| serde_json::json!({
-            "id": entry.id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
+            "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
             "status": entry.status,
             "received": entry.received_bytes, "total": entry.total_bytes,
             "percent": if entry.total_bytes > 0 { (entry.received_bytes.saturating_mul(100) / entry.total_bytes).min(100) } else { 0 },
@@ -972,6 +976,18 @@ impl DownloadStore {
 
     fn path_for(&self, id: u64) -> Option<PathBuf> {
         self.entries.iter().find(|entry| entry.id == id).map(|entry| PathBuf::from(&entry.path))
+    }
+
+    fn cancel_for_tab(&mut self, tab_id: u32) {
+        for entry in self.entries.iter_mut().filter(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada")) {
+            let cancelled = self.operations.get(&entry.id)
+                .map(|operation| unsafe { operation.Cancel().is_ok() })
+                .unwrap_or(false);
+            entry.status = if cancelled { "Cancelada" } else { "Interrumpida" }.into();
+            self.operations.remove(&entry.id);
+        }
+        self.trim_finished();
+        self.save();
     }
 
     fn clear_finished(&mut self) {
@@ -1384,15 +1400,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_download_started_handler(move |url, path| {
                 let destination = download_store_start.borrow().destination(&url, path);
                 *path = destination.clone();
-                download_store_start.borrow_mut().start(url, destination);
+                download_store_start.borrow_mut().start(id, url, destination);
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
             .with_download_completed_handler(move |url, path, success| {
-                if let Ok(mut store) = download_store_finish.try_borrow_mut() {
-                    store.finish(&url, path, success);
-                }
-                let _ = p_download_finish.send_event(Msg::DownloadsChanged);
+                // El callback COM no modifica RefCell: la finalización se procesa
+                // después, en el hilo del event loop, sin perderla por un borrow.
+                let _ = p_download_finish.send_event(Msg::DownloadFinished(url, path, success));
             })
             .build_as_child(parent)?;
 
@@ -1440,7 +1455,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut loading = std::collections::HashSet::<u32>::new();
     events.run(move |event, target, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = if download_refresh_pending {
+            ControlFlow::WaitUntil(last_download_refresh + Duration::from_millis(250))
+        } else {
+            ControlFlow::Wait
+        };
         let previous_id = tabs[current].id;
 
         match event {
@@ -1452,7 +1471,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if count_refresh_pending && panel == "shield" {
                     count_refresh_pending = false;
                     last_shield_refresh = Instant::now();
-                } else if download_refresh_pending && panel == "downloads" {
+                } else if download_refresh_pending {
                     download_refresh_pending = false;
                     last_download_refresh = Instant::now();
                 } else {
@@ -1570,8 +1589,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = bar.evaluate_script(&format!("window.permissionResult({payload})"));
                     return;
                 }
+                Msg::DownloadFinished(url, path, success) => {
+                    downloads.borrow_mut().finish(&url, path, success);
+                    download_refresh_pending = false;
+                    last_download_refresh = Instant::now();
+                }
                 Msg::DownloadsChanged => {
-                    if panel != "downloads" { return; }
                     let next_refresh = last_download_refresh + Duration::from_millis(250);
                     if Instant::now() < next_refresh {
                         download_refresh_pending = true;
@@ -1911,6 +1934,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok(mut shield) = state.try_borrow_mut() {
                                     shield.remove_page(id);
                                 }
+                                downloads.borrow_mut().cancel_for_tab(id);
                                 tabs.remove(index);
                                 if index < current {
                                     current -= 1;
@@ -2132,7 +2156,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let profiles_snapshot = profiles.borrow().list_json();
         let shield = state.borrow();
         let current_tab = &tabs[current];
-        let downloads_snapshot = if panel == "downloads" { downloads.borrow().snapshot() } else { Vec::new() };
+        let downloads_snapshot = downloads.borrow().snapshot();
         let bookmarks_snapshot = if panel == "bookmarks" { BrowserData::records_json(&browser_data.borrow().bookmarks) } else { Vec::new() };
         let history_snapshot = if panel == "history" { BrowserData::records_json(&browser_data.borrow().history) } else { Vec::new() };
         let data = serde_json::json!({
