@@ -11,13 +11,16 @@ Esta compilación es una vista previa técnica. No representa todavía el lanzam
 - Limpieza selectiva de datos, gestión de historial y marcadores.
 - Sugerencias de la barra de direcciones basadas en historial y marcadores.
 - Favicons reales por pestaña, obtenidos desde la API nativa de WebView2.
+- Gestor de descargas con búsqueda, filtros por estado, tarjetas de progreso y acciones rápidas; el desplegable compacto usa controles en línea.
+- Ventanas emergentes con límites más compactos, respetando mejor el tamaño solicitado por la página y el espacio disponible del monitor.
+- Modo privado con perfil WebView2 temporal independiente, datos de sesión no persistentes, historial separado y limpieza al cerrar la última pestaña y terminar descargas activas.
 - Reglas de protección y actualización validada de listas con posibilidad de rollback.
 - Licencia Apache 2.0 para el código original y avisos de licencias de terceros.
 - Validación automatizada de formato, pruebas y Clippy con advertencias tratadas como errores.
 
 ### Aún pendiente antes de la versión final
-- Modo privado y aislamiento real de sus datos.
-- Revisión final de versión, documentación e instalador.
-- Firma Authenticode y pruebas manuales de interfaz, ventanas, monitores y escalado DPI en Windows.
+- Completar CI y pruebas interactivas en equipos Windows reales; todavía no se ha hecho una auditoría manual de WebView2, varias ventanas, monitores y escalado DPI.
+- Instalador y firma Authenticode.
+- Modularización de `main.rs` y revisión final de versión/documentación.
 
 Los cambios de esta vista previa no modifican los módulos de WhatsApp ni multimedia.

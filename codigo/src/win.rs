@@ -262,8 +262,8 @@ fn popup_logical_size(
     let available_height = (monitor_size.height as f64 / scale - 96.0).max(280.0);
     let max_width = available_width.min(1100.0);
     let max_height = available_height.min(780.0);
-    let min_width = max_width.min(360.0);
-    let min_height = max_height.min(420.0);
+    let min_width = max_width.min(220.0);
+    let min_height = max_height.min(160.0);
     LogicalSize::new(
         (requested.0 as f64).clamp(min_width, max_width),
         (requested.1 as f64).clamp(min_height, max_height),
@@ -664,6 +664,13 @@ mod popup_geometry_tests {
         let size = popup_logical_size((520, 660), PhysicalSize::new(1920, 1080), 1.0);
         assert_eq!(size.width, 520.0);
         assert_eq!(size.height, 660.0);
+    }
+
+    #[test]
+    fn compact_popup_keeps_the_requested_dimensions() {
+        let size = popup_logical_size((300, 260), PhysicalSize::new(1920, 1080), 1.0);
+        assert_eq!(size.width, 300.0);
+        assert_eq!(size.height, 260.0);
     }
 
     #[test]

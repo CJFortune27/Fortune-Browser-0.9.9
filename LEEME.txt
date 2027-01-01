@@ -22,10 +22,17 @@ PESTAÑAS
 - Con muchas pestañas, desplázate horizontalmente por la barra superior.
 - Las animaciones respetan la opción de movimiento reducido de Windows.
 
+MODO PRIVADO
+- Usa el botón de navegación privada o Ctrl+Mayús+N para abrir una pestaña privada.
+- Las pestañas privadas comparten un perfil WebView2 temporal distinto del perfil normal. Al cerrar la última pestaña privada y terminar sus descargas activas, Fortune elimina ese perfil temporal.
+- Las URLs privadas no se guardan en el historial ni en la restauración de sesión; tampoco se conserva el historial de metadatos de sus descargas. Los archivos que descargues sí permanecen en la carpeta de destino.
+- Proton VPN y WhatsApp no se cargan desde las pestañas privadas. No asumas que la extensión Proton protege ese tráfico.
+- El modo privado reduce los rastros locales en Fortune; no oculta tu actividad a las páginas web, redes, empleadores, proveedores de internet ni garantiza anonimato.
+
 DATOS Y PERFILES
 - Los datos persistentes siguen en %LOCALAPPDATA%\Fortune.
 - El perfil WebView2 sigue en %LOCALAPPDATA%\Fortune\perfil.
-- Los perfiles locales personalizan nombre, fotografía y bienvenida; comparten cookies, historial, marcadores y sesión de WhatsApp. No son perfiles aislados.
+- Los perfiles locales personalizan nombre, fotografía y bienvenida; comparten cookies, historial, marcadores y sesión de WhatsApp. No son perfiles aislados. El modo privado anterior es una sesión temporal separada.
 - Las versiones anteriores se migran sin borrar cookies ni la sesión de WhatsApp.
 
 LICENCIA

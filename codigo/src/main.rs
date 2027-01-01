@@ -15,7 +15,9 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use storage::{build_history_suggestions, BrowserData, PageRecord, MAX_HISTORY_SUGGESTIONS};
+use storage::BrowserData;
+#[cfg(test)]
+use storage::{build_history_suggestions, PageRecord, MAX_HISTORY_SUGGESTIONS};
 #[cfg(target_os = "windows")]
 use tao::platform::windows::WindowExtWindows;
 use tao::{
@@ -1294,6 +1296,7 @@ impl DownloadStore {
         true
     }
 
+    #[cfg(test)]
     fn start(&mut self, tab_id: u32, url: String, path: PathBuf) {
         self.start_with_privacy(tab_id, url, path, false);
     }
@@ -2531,7 +2534,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             None
         };
         if let Some(runtime_ref) = private_guard.as_mut() {
-            let runtime_slot: &mut Option<PrivateRuntime> = &mut **runtime_ref;
+            let runtime_slot: &mut Option<PrivateRuntime> = runtime_ref;
             if runtime_slot.is_none() {
                 let profile_dir =
                     privacy::create_private_profile(&private_profile_root_for_factory)?;
@@ -2557,7 +2560,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             shared_state.clone()
         };
         let web_context: &mut WebContext = if let Some(runtime_ref) = private_guard.as_mut() {
-            let runtime_slot: &mut Option<PrivateRuntime> = &mut **runtime_ref;
+            let runtime_slot: &mut Option<PrivateRuntime> = runtime_ref;
             &mut runtime_slot
                 .as_mut()
                 .expect("private runtime initialized")
@@ -4009,10 +4012,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Cambio de pestaña: se suspende la anterior y se restaura o crea la nueva.
         let previous_private = tabs.iter().find(|tab| tab.id == previous_id).is_some_and(|tab| tab.is_private);
         let tab_changed = tabs[current].id != previous_id;
-        if tab_changed && (tabs[current].is_private || previous_private) {
-            panel.clear();
-            shield_panel_active.store(false, std::sync::atomic::Ordering::SeqCst);
-        } else if tab_changed && panel == "shield" {
+        if tab_changed && (tabs[current].is_private || previous_private || panel == "shield") {
             panel.clear();
             shield_panel_active.store(false, std::sync::atomic::Ordering::SeqCst);
         }
