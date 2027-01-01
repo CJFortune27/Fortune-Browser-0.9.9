@@ -979,12 +979,18 @@ impl DownloadStore {
     }
 
     fn cancel_for_tab(&mut self, tab_id: u32) {
-        for entry in self.entries.iter_mut().filter(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada")) {
-            let cancelled = self.operations.get(&entry.id)
+        let active_ids = self.entries.iter()
+            .filter(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada"))
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+        for id in active_ids {
+            let cancelled = self.operations.get(&id)
                 .map(|operation| unsafe { operation.Cancel().is_ok() })
                 .unwrap_or(false);
-            entry.status = if cancelled { "Cancelada" } else { "Interrumpida" }.into();
-            self.operations.remove(&entry.id);
+            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+                entry.status = if cancelled { "Cancelada" } else { "Interrumpida" }.into();
+            }
+            self.operations.remove(&id);
         }
         self.trim_finished();
         self.save();
@@ -2271,8 +2277,8 @@ mod stabilization_tests {
 
         store.finish(url, Some(first.clone()), true);
 
-        let completed = store.entries.iter().find(|entry| entry.path == first.to_string_lossy()).unwrap();
-        let active = store.entries.iter().find(|entry| entry.path == second.to_string_lossy()).unwrap();
+        let completed = store.entries.iter().find(|entry| entry.path == first.to_string_lossy().to_string()).unwrap();
+        let active = store.entries.iter().find(|entry| entry.path == second.to_string_lossy().to_string()).unwrap();
         assert_eq!(completed.status, "Completada");
         assert_eq!(active.status, "En curso");
         assert_eq!(completed.tab_id, 11);
@@ -2288,7 +2294,7 @@ mod stabilization_tests {
 
         store.finish(url, Some(path.clone()), false);
 
-        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy()).unwrap();
+        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
         assert_eq!(entry.status, "Fallida");
     }
 
@@ -2299,7 +2305,7 @@ mod stabilization_tests {
         store.start(42, "https://example.com/file.bin".into(), path.clone());
         store.cancel_for_tab(42);
 
-        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy()).unwrap();
+        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
         assert_eq!(entry.status, "Interrumpida");
         assert!(!store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
     }
