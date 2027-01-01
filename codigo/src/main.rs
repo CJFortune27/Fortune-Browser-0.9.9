@@ -2244,7 +2244,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "stop" => {
                             if let Some(view) = tabs[current].view.as_ref() {
-                                let _ = view.evaluate_script("window.stop();");
+                                let _ = unsafe { view.webview().Stop() };
                             }
                         }
                         "home" => {

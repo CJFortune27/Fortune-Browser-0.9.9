@@ -178,8 +178,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
   <div id="navline">
     <button class="icon-button" onclick="s('back')" title="Atrás" aria-label="Atrás"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6M9 12h12"/></svg></button>
     <button class="icon-button" onclick="s('fwd')" title="Adelante" aria-label="Adelante"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6M15 12H3"/></svg></button>
-    <button class="icon-button" onclick="s('reload')" title="Recargar" aria-label="Recargar"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/></svg></button>
-    <button class="icon-button" onclick="s('stop')" title="Detener carga" aria-label="Detener carga"><svg width="15" height="15" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+    <button class="icon-button" id="loadToggleButton" onclick="toggleLoadState()" title="Recargar" aria-label="Recargar" data-command="reload"><svg id="loadToggleIcon" width="15" height="15" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/></svg></button>
     <button class="icon-button" onclick="s('home')" title="Página de inicio" aria-label="Página de inicio"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v10h14V10M9 20v-6h6v6"/></svg></button>
     <span id="lock">●</span>
     <div id="addressWrap"><input id="address" placeholder="Buscar o escribir dirección" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="addressSuggestions"><div id="addressSuggestions" hidden role="listbox" aria-label="Sugerencias"></div></div>
@@ -629,6 +628,10 @@ document.addEventListener('keydown',e=>{
   const commands={l:()=>{e.preventDefault();address.focus();address.select()},t:()=>{e.preventDefault();s('new')},d:()=>{e.preventDefault();s('bookmark-add')},j:()=>{e.preventDefault();s('panel downloads')},h:()=>{e.preventDefault();s('panel history')},p:()=>{e.preventDefault();s('print')},f:()=>{e.preventDefault();s('panel find')},r:()=>{e.preventDefault();s('reload')}};
   if(key==='w'){e.preventDefault();s('close')}else if(commands[key])commands[key]();
 });
+function toggleLoadState(){
+  const button=document.getElementById('loadToggleButton');
+  s(button?.dataset.command==='stop'?'stop':'reload');
+}
 function runFind(){if(findInput.value.trim())s('find',findInput.value.trim())}
 function chooseWallpaper(input){
   const file=input.files&&input.files[0];
@@ -949,6 +952,16 @@ function render(data){
   document.getElementById('downloadsButton').setAttribute('aria-expanded',String(downloadsPopupOpen));
   const wa=document.getElementById('wa');if(wa.hidden!==(panel!=='wa'))wa.hidden=panel!=='wa';
   busy=data.loading||[];document.body.classList.toggle('loading',busy.includes(data.tabs[data.current]?.id));
+  const loadToggle=document.getElementById('loadToggleButton');
+  if(loadToggle){
+    const loading=busy.includes(data.tabs[data.current]?.id);
+    const command=loading?'stop':'reload';
+    loadToggle.dataset.command=command;
+    loadToggle.title=loading?'Detener carga':'Recargar';
+    loadToggle.setAttribute('aria-label',loadToggle.title);
+    const icon=document.getElementById('loadToggleIcon');
+    if(icon)icon.innerHTML=loading?'<rect x="6" y="6" width="12" height="12" rx="2"/>' : '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/>';
+  }
   const themeKey=(data.theme||'wine')+'|'+(data.accent||'');
   if(themeKey!==lastThemeKey){lastThemeKey=themeKey;applyTheme(data.theme||'wine',data.accent||'')}
   document.body.classList.toggle('fs',!!data.fullscreen);
