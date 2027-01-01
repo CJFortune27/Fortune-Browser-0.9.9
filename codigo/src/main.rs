@@ -2134,6 +2134,26 @@ mod stabilization_tests {
     }
 
     #[test]
+    fn localhost_addresses_use_http_instead_of_search_or_https() {
+        let prefs = Preferences::default();
+        assert_eq!(to_url("localhost", &prefs), "http://localhost");
+        assert_eq!(to_url("localhost:3000", &prefs), "http://localhost:3000");
+        assert_eq!(to_url("127.0.0.1:8080", &prefs), "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn history_and_bookmarks_are_written_from_a_complete_temporary_file() {
+        let dir = temporary_profile_dir("browser-data-save");
+        let path = dir.join("history.json");
+        let records = VecDeque::from([record("Fortune", "https://example.com/", 2)]);
+        BrowserData::save_records(&path, &records);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved[0]["title"], "Fortune");
+        assert!(!dir.join("history.json.tmp").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn suggestions_deduplicate_search_terms_and_keep_visit_count() {
         let history = vec![
             record("Buscar A", "https://www.google.com/search?q=Fortune", 3),
