@@ -728,22 +728,8 @@ impl ProfileStore {
 }
 
 // Los nombres coinciden con las paletas de theme.js (una prueba lo comprueba).
-const THEMES: [&str; 14] = [
-    "wine",
-    "midnight",
-    "ocean",
-    "light",
-    "midnight-wine",
-    "obsidian",
-    "crimson",
-    "gold",
-    "emerald",
-    "arctic",
-    "amethyst",
-    "graphite",
-    "rosewood",
-    "deep-ocean",
-];
+#[rustfmt::skip]
+const THEMES: [&str; 14] = ["wine", "midnight", "ocean", "light", "midnight-wine", "obsidian", "crimson", "gold", "emerald", "arctic", "amethyst", "graphite", "rosewood", "deep-ocean"];
 
 fn is_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
