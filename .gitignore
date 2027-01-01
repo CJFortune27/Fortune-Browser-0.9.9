@@ -1,0 +1,18 @@
+# Rust
+**/target/
+
+# JavaScript / frontend build output
+**/node_modules/
+**/dist/
+
+# Downloaded Proton VPN source (built by CI or build-release.bat)
+proton-vpn-source/
+
+# Generated Windows binaries and portable packages
+/FortuneBrowser.exe
+/FortuneBrowser-Windows-x64.zip
+/FortuneBrowser-win64/
+/dist/FortuneBrowser-win64/
+/*.pdb
+/**/*.exe
+/**/*.dll
