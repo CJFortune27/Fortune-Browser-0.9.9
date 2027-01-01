@@ -508,7 +508,8 @@ enum Msg {
     Open(String),
     Count,
     DownloadsChanged,
-    DownloadFinished(String, Option<PathBuf>, bool),
+    DownloadFinished(u32, String, Option<PathBuf>, bool),
+    DownloadToast(String, bool),
     PermissionResult(String),
 }
 
@@ -859,18 +860,23 @@ impl DownloadStore {
         self.save();
     }
 
-    fn finish(&mut self, url: &str, path: Option<PathBuf>, success: bool) {
+    fn finish(&mut self, tab_id: u32, url: &str, path: Option<PathBuf>, success: bool) {
         let path_string = path.map(|value| value.to_string_lossy().to_string());
-        // Prioriza la ruta de destino para no confundir dos descargas simultaneas
-        // del mismo URL. Si el runtime no devuelve ruta, utiliza la URL como respaldo.
+        // La ruta identifica la descarga concreta. Solo recurrimos a la URL cuando
+        // WebView2 no proporciona ruta; nunca reasignamos un evento con ruta a otra fila.
         let matching_index = path_string.as_ref()
             .and_then(|target| self.entries.iter().position(|entry| {
-                (entry.status == "En curso" || entry.status == "Pausada")
+                entry.tab_id == tab_id
+                    && (entry.status == "En curso" || entry.status == "Pausada")
                     && entry.path.as_str() == target.as_str()
             }))
-            .or_else(|| self.entries.iter().position(|entry| {
-                (entry.status == "En curso" || entry.status == "Pausada") && entry.url == url
-            }));
+            .or_else(|| if path_string.is_none() {
+                self.entries.iter().position(|entry| {
+                    entry.tab_id == tab_id
+                        && (entry.status == "En curso" || entry.status == "Pausada")
+                        && entry.url == url
+                })
+            } else { None });
         if let Some(index) = matching_index {
             let mut finished_id = None;
             if let Some(entry) = self.entries.get_mut(index) {
@@ -917,11 +923,15 @@ impl DownloadStore {
         })).collect()
     }
 
-    fn active_id_for_download(&self, url: &str, path: &str) -> Option<u64> {
+    fn active_id_for_download(&self, tab_id: u32, url: &str, path: &str) -> Option<u64> {
         self.entries.iter()
-            .find(|entry| entry.status == "En curso" && !path.is_empty() && entry.path == path)
-            .or_else(|| self.entries.iter().find(|entry| entry.status == "En curso" && entry.url == url))
+            .find(|entry| entry.tab_id == tab_id && entry.status == "En curso" && !path.is_empty() && entry.path == path)
+            .or_else(|| if path.is_empty() { self.entries.iter().find(|entry| entry.tab_id == tab_id && entry.status == "En curso" && entry.url == url) } else { None })
             .map(|entry| entry.id)
+    }
+
+    fn has_active_for_tab(&self, tab_id: u32) -> bool {
+        self.entries.iter().any(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada"))
     }
 
     fn register_operation(&mut self, id: u64, operation: ICoreWebView2DownloadOperation) {
@@ -1005,6 +1015,7 @@ impl DownloadStore {
 fn attach_download_progress(
     view: &ICoreWebView2,
     store: Rc<RefCell<DownloadStore>>,
+    tab_id: u32,
     changed: Rc<dyn Fn()>,
 ) -> windows_core::Result<()> {
     unsafe {
@@ -1023,7 +1034,7 @@ fn attach_download_progress(
             let url = unsafe { webview2_com::take_pwstr(uri) };
             let result_path = unsafe { webview2_com::take_pwstr(result_path) };
             let Some(download_id) = progress_store.try_borrow().ok()
-                .and_then(|store| store.active_id_for_download(&url, &result_path)) else {
+                .and_then(|store| store.active_id_for_download(tab_id, &url, &result_path)) else {
                 return Ok(());
             };
             if let Ok(mut store) = progress_store.try_borrow_mut() {
@@ -1053,6 +1064,12 @@ fn attach_download_progress(
         let mut token = 0i64;
         view4.add_DownloadStarting(&starting, &mut token)
     }
+}
+
+fn download_toast_script(message: &str, failed: bool) -> String {
+    let message = serde_json::to_string(message).unwrap_or_else(|_| "\\\"Descarga\\\"".into());
+    let border = if failed { "#d65b5b" } else { "#7b8798" };
+    format!(r#"(()=>{{const id='__fortune_download_toast';let host=document.getElementById(id);if(!host){{host=document.createElement('div');host.id=id;host.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none';document.documentElement.appendChild(host);host.attachShadow({{mode:'open'}})}}const root=host.shadowRoot;const item=document.createElement('div');item.textContent={message};item.style.cssText='font:13px Segoe UI, sans-serif;color:#f5f5f5;background:rgba(28,30,36,.96);border:1px solid {border};border-radius:9px;padding:10px 14px;box-shadow:0 5px 22px rgba(0,0,0,.35);margin-bottom:7px;max-width:340px;opacity:0;transform:translateY(-5px);transition:opacity .16s,transform .16s';root.appendChild(item);requestAnimationFrame(()=>{{item.style.opacity='1';item.style.transform='translateY(0)'}});setTimeout(()=>{{item.style.opacity='0';item.style.transform='translateY(-5px)';setTimeout(()=>item.remove(),180)}},3600)}})()"#)
 }
 
 fn open_downloads_folder(downloads_dir: &Path) {
@@ -1405,14 +1422,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_download_started_handler(move |url, path| {
                 let destination = download_store_start.borrow().destination(&url, path);
                 *path = destination.clone();
-                download_store_start.borrow_mut().start(id, url, destination);
+                download_store_start.borrow_mut().start(id, url, destination.clone());
+                let name = destination.file_name().map(|value| value.to_string_lossy().to_string()).unwrap_or_else(|| "archivo".into());
+                let _ = p_download_start.send_event(Msg::DownloadToast(format!("Descarga iniciada: {name}"), false));
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
             .with_download_completed_handler(move |url, path, success| {
                 // El callback COM no modifica RefCell: la finalización se procesa
                 // después, en el hilo del event loop, sin perderla por un borrow.
-                let _ = p_download_finish.send_event(Msg::DownloadFinished(url, path, success));
+                let _ = p_download_finish.send_event(Msg::DownloadFinished(id, url, path, success));
             })
             .build_as_child(parent)?;
 
@@ -1431,7 +1450,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let progress_changed: Rc<dyn Fn()> = Rc::new(move || {
             let _ = progress_proxy.send_event(Msg::DownloadsChanged);
         });
-        let _ = attach_download_progress(&page.webview(), shared_downloads.clone(), progress_changed);
+        let _ = attach_download_progress(&page.webview(), shared_downloads.clone(), id, progress_changed);
         if !is_new_tab {
             page.load_url(url)?;
         }
@@ -1447,6 +1466,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         used: 0,
     }];
     tabs[0].view = Some(make_tab(&window, 0, &home, body)?);
+    let mut detached_download_tabs: Vec<(u32, WebView)> = Vec::new();
     let (mut current, mut next_id, mut clock) = (0usize, 1u32, 0u64);
     let mut panel = {
         let prefs = preferences.borrow();
@@ -1594,10 +1614,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = bar.evaluate_script(&format!("window.permissionResult({payload})"));
                     return;
                 }
-                Msg::DownloadFinished(url, path, success) => {
-                    downloads.borrow_mut().finish(&url, path, success);
+                Msg::DownloadFinished(tab_id, url, path, success) => {
+                    let display_name = path.as_ref().and_then(|value| value.file_name()).map(|value| value.to_string_lossy().to_string()).unwrap_or_else(|| "archivo".into());
+                    downloads.borrow_mut().finish(tab_id, &url, path, success);
+                    if fullscreen.is_some() {
+                        let message = if success { format!("Descarga completada: {display_name}") } else { format!("Descarga fallida: {display_name}") };
+                        if let Some(view) = tabs.get(current).and_then(|tab| tab.view.as_ref()) {
+                            let _ = view.evaluate_script(&download_toast_script(&message, !success));
+                        }
+                    }
                     download_refresh_pending = false;
                     last_download_refresh = Instant::now();
+                }
+                Msg::DownloadToast(message, failed) => {
+                    if fullscreen.is_some() {
+                        if let Some(view) = tabs.get(current).and_then(|tab| tab.view.as_ref()) {
+                            let _ = view.evaluate_script(&download_toast_script(&message, failed));
+                        }
+                    }
+                    return;
                 }
                 Msg::DownloadsChanged => {
                     let next_refresh = last_download_refresh + Duration::from_millis(250);
@@ -1939,8 +1974,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok(mut shield) = state.try_borrow_mut() {
                                     shield.remove_page(id);
                                 }
-                                downloads.borrow_mut().cancel_for_tab(id);
-                                tabs.remove(index);
+                                let removed_tab = tabs.remove(index);
+                                if downloads.borrow().has_active_for_tab(id) {
+                                    if let Some(view) = removed_tab.view {
+                                        let _ = view.set_visible(false);
+                                        // No suspender: WebView2 debe seguir atendiendo la descarga.
+                                        detached_download_tabs.push((id, view));
+                                    }
+                                }
                                 if index < current {
                                     current -= 1;
                                 } else if index == current {
@@ -2185,6 +2226,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "bookmarks": bookmarks_snapshot,
             "history": history_snapshot,
         });
+        detached_download_tabs.retain(|(tab_id, _)| downloads.borrow().has_active_for_tab(*tab_id));
         let _ = bar.evaluate_script(&format!("render({data})"));
         count_refresh_pending = false;
         last_shield_refresh = Instant::now();
@@ -2295,7 +2337,7 @@ mod stabilization_tests {
         store.start(11, url.into(), first.clone());
         store.start(12, url.into(), second.clone());
 
-        store.finish(url, Some(first.clone()), true);
+        store.finish(11, url, Some(first.clone()), true);
 
         let completed = store.entries.iter().find(|entry| entry.path == first.to_string_lossy().to_string()).unwrap();
         let active = store.entries.iter().find(|entry| entry.path == second.to_string_lossy().to_string()).unwrap();
@@ -2307,13 +2349,33 @@ mod stabilization_tests {
     }
 
     #[test]
+    fn cancelled_same_url_completion_does_not_fail_another_download() {
+        let mut store = test_download_store("same-url-cancelled");
+        let url = "https://example.com/archive.zip";
+        let cancelled_path = std::env::temp_dir().join("fortune-download-cancelled.zip");
+        let active_path = std::env::temp_dir().join("fortune-download-still-active.zip");
+        store.start(7, url.into(), cancelled_path.clone());
+        store.start(7, url.into(), active_path.clone());
+        let cancelled_id = store.entries.iter().find(|entry| entry.path == cancelled_path.to_string_lossy().to_string()).unwrap().id;
+        assert!(store.cancel(cancelled_id) || store.entries.iter().any(|entry| entry.id == cancelled_id && entry.status == "Cancelada"));
+
+        store.finish(7, url, Some(cancelled_path.clone()), false);
+
+        let cancelled = store.entries.iter().find(|entry| entry.path == cancelled_path.to_string_lossy().to_string()).unwrap();
+        let active = store.entries.iter().find(|entry| entry.path == active_path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(cancelled.status, "Cancelada");
+        assert_eq!(active.status, "En curso");
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
+    }
+
+    #[test]
     fn failed_completion_does_not_leave_download_in_progress() {
         let mut store = test_download_store("failed");
         let url = "https://example.com/file.bin";
         let path = std::env::temp_dir().join("fortune-download-failed.bin");
         store.start(3, url.into(), path.clone());
 
-        store.finish(url, Some(path.clone()), false);
+        store.finish(3, url, Some(path.clone()), false);
 
         let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
         assert_eq!(entry.status, "Fallida");
@@ -2327,14 +2389,14 @@ mod stabilization_tests {
         let other_path = std::env::temp_dir().join("fortune-download-other-tab.bin");
         store.start(42, "https://example.com/file.bin".into(), path.clone());
         store.start(43, "https://example.com/other.bin".into(), other_path.clone());
-        store.cancel_for_tab(42);
-
+        // Cerrar la pestaña ya no cancela la descarga; la vista se conserva aparte.
+        assert!(store.has_active_for_tab(42));
         let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
         let other = store.entries.iter().find(|entry| entry.path == other_path.to_string_lossy().to_string()).unwrap();
-        assert_eq!(entry.status, "Interrumpida");
+        assert_eq!(entry.status, "En curso");
         assert_eq!(other.status, "En curso");
         assert_eq!(other.tab_id, 43);
-        assert!(!store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
+        assert!(store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
         let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
