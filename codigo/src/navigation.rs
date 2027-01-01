@@ -44,19 +44,33 @@ pub fn command_line_urls() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
- use super::*;
- #[test]
- fn shortcut_mapping_preserves_navigation_commands(){
-  assert_eq!(browser_shortcut_command(0x09,true,false).as_deref(),Some("tab-next"));
-  assert_eq!(browser_shortcut_command(0x09,true,true).as_deref(),Some("tab-prev"));
-  assert_eq!(browser_shortcut_command(0x54,true,true).as_deref(),Some("reopen"));
-  assert_eq!(browser_shortcut_command(0x52,true,false).as_deref(),Some("reload"));
- }
- #[test]
- fn external_launch_rejects_non_web_schemes(){
-  assert!(validated_launch_url("https://example.com").is_some());
-  assert!(validated_launch_url("http://example.com").is_some());
-  assert_eq!(validated_launch_url("file:///C:/private.txt"),None);
-  assert_eq!(validated_launch_url("javascript:alert(1)"),None);
- }
+    use super::*;
+
+    #[test]
+    fn shortcut_mapping_preserves_navigation_commands() {
+        assert_eq!(
+            browser_shortcut_command(0x09, true, false).as_deref(),
+            Some("tab-next")
+        );
+        assert_eq!(
+            browser_shortcut_command(0x09, true, true).as_deref(),
+            Some("tab-prev")
+        );
+        assert_eq!(
+            browser_shortcut_command(0x54, true, true).as_deref(),
+            Some("reopen")
+        );
+        assert_eq!(
+            browser_shortcut_command(0x52, true, false).as_deref(),
+            Some("reload")
+        );
+    }
+
+    #[test]
+    fn external_launch_rejects_non_web_schemes() {
+        assert!(validated_launch_url("https://example.com").is_some());
+        assert!(validated_launch_url("http://example.com").is_some());
+        assert_eq!(validated_launch_url("file:///C:/private.txt"), None);
+        assert_eq!(validated_launch_url("javascript:alert(1)"), None);
+    }
 }
