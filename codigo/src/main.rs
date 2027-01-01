@@ -924,10 +924,18 @@ impl DownloadStore {
     }
 
     fn active_id_for_download(&self, tab_id: u32, url: &str, path: &str) -> Option<u64> {
-        self.entries.iter()
-            .find(|entry| entry.tab_id == tab_id && entry.status == "En curso" && !path.is_empty() && entry.path == path)
-            .or_else(|| if path.is_empty() { self.entries.iter().find(|entry| entry.tab_id == tab_id && entry.status == "En curso" && entry.url == url) } else { None })
-            .map(|entry| entry.id)
+        let exact_path = self.entries.iter().find(|entry| {
+            entry.tab_id == tab_id && entry.status == "En curso" && !path.is_empty() && entry.path == path
+        });
+        exact_path.or_else(|| {
+            // Si WebView2 no devuelve una ruta utilizable, solo se permite
+            // asociar por URL cuando hay una única descarga candidata en esa pestaña.
+            let mut candidates = self.entries.iter().filter(|entry| {
+                entry.tab_id == tab_id && entry.status == "En curso" && entry.url == url
+            });
+            let candidate = candidates.next()?;
+            if candidates.next().is_none() { Some(candidate) } else { None }
+        }).map(|entry| entry.id)
     }
 
     fn has_active_for_tab(&self, tab_id: u32) -> bool {
