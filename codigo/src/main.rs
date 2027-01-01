@@ -1410,8 +1410,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         url: &str,
         area: Rect,
     | -> Result<WebView, Box<dyn std::error::Error>> {
-        let (p_nav, p_title, p_open, p_blocked, p_finished, p_download_start, p_download_finish) = (
-            proxy.clone(),
+        let (p_nav, p_title, p_open, p_blocked, p_finished, p_download_start) = (
             proxy.clone(),
             proxy.clone(),
             proxy.clone(),
@@ -1464,11 +1463,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
-            .with_download_completed_handler(move |url, path, success| {
-                // El callback COM no modifica RefCell: la finalización se procesa
-                // después, en el hilo del event loop, sin perderla por un borrow.
-                let _ = p_download_finish.send_event(Msg::DownloadFinished(id, url, path, success));
-            })
             .build_as_child(parent)?;
 
         shield::attach(
@@ -1482,11 +1476,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         win::attach(&page, id, p_open)?;
         attach_source_tracking(&page, id, proxy.clone());
-        let progress_proxy = proxy.clone();
-        let progress_changed: Rc<dyn Fn()> = Rc::new(move || {
-            let _ = progress_proxy.send_event(Msg::DownloadsChanged);
-        });
-        let _ = attach_download_progress(&page.webview(), shared_downloads.clone(), id, progress_changed);
+        let _ = attach_download_progress(&page.webview(), shared_downloads.clone(), id, proxy.clone());
         if !is_new_tab {
             page.load_url(url)?;
         }
@@ -1650,14 +1640,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = bar.evaluate_script(&format!("window.permissionResult({payload})"));
                     return;
                 }
-                Msg::DownloadFinished(tab_id, url, path, success) => {
-                    let display_name = path.as_ref().and_then(|value| value.file_name()).map(|value| value.to_string_lossy().to_string()).unwrap_or_else(|| "archivo".into());
-                    downloads.borrow_mut().finish(tab_id, &url, path, success);
-                    if fullscreen.is_some() {
-                        let message = if success { format!("Descarga completada: {display_name}") } else { format!("Descarga fallida: {display_name}") };
+                Msg::DownloadStateChanged(id, status, path, received, total, can_resume) => {
+                    let display_name = path.as_ref().and_then(|value| value.file_name()).map(|value| value.to_string_lossy().to_string())
+                        .or_else(|| downloads.borrow().path_for(id).and_then(|value| value.file_name().map(|name| name.to_string_lossy().to_string())))
+                        .unwrap_or_else(|| "archivo".into());
+                    downloads.borrow_mut().apply_state(id, &status, path, received, total, can_resume);
+                    if fullscreen.is_some() && status != "En curso" && status != "Pausada" {
+                        let failed = status == "Fallida" || status == "Interrumpida";
+                        let message = match status.as_str() {
+                            "Completada" => format!("Descarga completada: {display_name}"),
+                            "Cancelada" => format!("Descarga cancelada: {display_name}"),
+                            _ => format!("Descarga interrumpida: {display_name}"),
+                        };
                         if let Some(view) = tabs.get(current).and_then(|tab| tab.view.as_ref()) {
-                            let _ = view.evaluate_script(&download_toast_script(&message, !success));
+                            let _ = view.evaluate_script(&download_toast_script(&message, failed));
                         }
+                    }
+                    download_refresh_pending = false;
+                    last_download_refresh = Instant::now();
+                }
+                Msg::DownloadProgress(id, received, total) => {
+                    downloads.borrow_mut().update_progress(id, received, total);
+                    let next_refresh = last_download_refresh + Duration::from_millis(250);
+                    if Instant::now() < next_refresh {
+                        download_refresh_pending = true;
+                        *control_flow = ControlFlow::WaitUntil(next_refresh);
+                        return;
                     }
                     download_refresh_pending = false;
                     last_download_refresh = Instant::now();
@@ -2013,8 +2021,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 let removed_tab = tabs.remove(index);
                                 if downloads.borrow().has_active_for_tab(id) {
                                     if let Some(view) = removed_tab.view {
+                                        // Silencia audio global y pausa los elementos multimedia HTML5,
+                                        // sin detener la navegación ni suspender el renderer.
+                                        mute_and_pause_media(&view);
                                         let _ = view.set_visible(false);
-                                        // No suspender: WebView2 debe seguir atendiendo la descarga.
                                         detached_download_tabs.push((id, view));
                                     }
                                 }
