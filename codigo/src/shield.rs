@@ -1,4 +1,9 @@
-use adblock::{lists::{FilterSet, ParseOptions, RuleTypes}, request::Request, resources::Resource, Engine};
+use adblock::{
+    lists::{FilterSet, ParseOptions, RuleTypes},
+    request::Request,
+    resources::Resource,
+    Engine,
+};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -8,10 +13,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 use url::Url;
-use webview2_com::{
-    Microsoft::Web::WebView2::Win32::*,
-    WebResourceRequestedEventHandler,
-};
+use webview2_com::{Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler};
 use windows_core::{w, Interface, PCWSTR, PWSTR};
 
 const MAX_RECENT_BLOCKS: usize = 24;
@@ -20,50 +22,109 @@ const MAX_RECENT_BLOCKS: usize = 24;
 /// validar las dos respuestas HTTPS y conserva los archivos anteriores ante fallos.
 pub fn update_filter_lists(data: &Path) -> Result<bool, String> {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    const UPDATE_INTERVAL:u64=6*24*60*60;
-    const MAX_LIST_BYTES:usize=8*1024*1024;
-    let stamp_path=data.join("filter-lists-last-update");
-    if let Ok(raw)=fs::read_to_string(&stamp_path) {
-        if let Ok(last)=raw.trim().parse::<u64>() {
-            let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            if now.saturating_sub(last)<UPDATE_INTERVAL{return Ok(false)}
-        }
-    }
-    let config=ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(22))).build();
-    let agent:ureq::Agent=config.into();
-    let sources=[
-        ("easylist.txt","https://easylist.to/easylist/easylist.txt","easylist"),
-        ("easyprivacy.txt","https://easylist.to/easylist/easyprivacy.txt","easyprivacy")
-    ];
-    let mut downloaded=Vec::new();
-    for (name,url,expected) in sources {
-        let mut response=agent.get(url).call().map_err(|_|format!("No se pudo descargar {name} por HTTPS"))?;
-        let body=response.body_mut().with_config().limit(MAX_LIST_BYTES as u64).read_to_string()
-            .map_err(|_|format!("No se pudo leer {name} dentro del límite permitido"))?;
-        if body.len()>MAX_LIST_BYTES||body.len()<50_000||!body.starts_with("[Adblock Plus 2.0]")||body.to_ascii_lowercase().contains("<html") {
-            return Err(format!("La lista {name} no superó la validación de formato"));
-        }
-        let header=body.lines().take(32).any(|line|line.to_ascii_lowercase().contains(&format!("title: {expected}")));
-        let count=body.lines().filter(|line|{let line=line.trim();!line.is_empty()&&!line.starts_with('!')&&!line.starts_with('[')}).take(5001).count();
-        if !header||count<5_000{return Err(format!("La lista {name} parece incompleta"))}
-        downloaded.push((name.to_string(),body.into_bytes()));
-    }
-    let target=data.join("lists");
-    fs::create_dir_all(&target).map_err(|_|"No se pudo preparar el directorio de filtros".to_string())?;
-    let originals=downloaded.iter().map(|(name,_)|{let path=target.join(name);(path.clone(),fs::read(&path).ok())}).collect::<Vec<_>>();
-    for (name,bytes) in &downloaded {
-        if crate::atomic_write(&target.join(name),bytes).is_err() {
-            for (path,previous) in &originals {
-                match previous {Some(old)=>{let _=crate::atomic_write(path,old);},None=>{let _=fs::remove_file(path);}}
+    const UPDATE_INTERVAL: u64 = 6 * 24 * 60 * 60;
+    const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
+    let stamp_path = data.join("filter-lists-last-update");
+    if let Ok(raw) = fs::read_to_string(&stamp_path) {
+        if let Ok(last) = raw.trim().parse::<u64>() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            if now.saturating_sub(last) < UPDATE_INTERVAL {
+                return Ok(false);
             }
-            return Err(format!("No se pudo guardar {name}; se conservaron las listas anteriores"));
         }
     }
-    let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    crate::atomic_write(&stamp_path,now.to_string().as_bytes()).map_err(|_|"No se pudo guardar la fecha de actualización".to_string())?;
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(22)))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let sources = [
+        (
+            "easylist.txt",
+            "https://easylist.to/easylist/easylist.txt",
+            "easylist",
+        ),
+        (
+            "easyprivacy.txt",
+            "https://easylist.to/easylist/easyprivacy.txt",
+            "easyprivacy",
+        ),
+    ];
+    let mut downloaded = Vec::new();
+    for (name, url, expected) in sources {
+        let mut response = agent
+            .get(url)
+            .call()
+            .map_err(|_| format!("No se pudo descargar {name} por HTTPS"))?;
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_LIST_BYTES as u64)
+            .read_to_string()
+            .map_err(|_| format!("No se pudo leer {name} dentro del límite permitido"))?;
+        if body.len() > MAX_LIST_BYTES
+            || body.len() < 50_000
+            || !body.starts_with("[Adblock Plus 2.0]")
+            || body.to_ascii_lowercase().contains("<html")
+        {
+            return Err(format!(
+                "La lista {name} no superó la validación de formato"
+            ));
+        }
+        let header = body.lines().take(32).any(|line| {
+            line.to_ascii_lowercase()
+                .contains(&format!("title: {expected}"))
+        });
+        let count = body
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && !line.starts_with('!') && !line.starts_with('[')
+            })
+            .take(5001)
+            .count();
+        if !header || count < 5_000 {
+            return Err(format!("La lista {name} parece incompleta"));
+        }
+        downloaded.push((name.to_string(), body.into_bytes()));
+    }
+    let target = data.join("lists");
+    fs::create_dir_all(&target)
+        .map_err(|_| "No se pudo preparar el directorio de filtros".to_string())?;
+    let originals = downloaded
+        .iter()
+        .map(|(name, _)| {
+            let path = target.join(name);
+            (path.clone(), fs::read(&path).ok())
+        })
+        .collect::<Vec<_>>();
+    for (name, bytes) in &downloaded {
+        if crate::atomic_write(&target.join(name), bytes).is_err() {
+            for (path, previous) in &originals {
+                match previous {
+                    Some(old) => {
+                        let _ = crate::atomic_write(path, old);
+                    }
+                    None => {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+            return Err(format!(
+                "No se pudo guardar {name}; se conservaron las listas anteriores"
+            ));
+        }
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    crate::atomic_write(&stamp_path, now.to_string().as_bytes())
+        .map_err(|_| "No se pudo guardar la fecha de actualización".to_string())?;
     Ok(true)
 }
-
 
 #[derive(Default)]
 struct PageStats {
@@ -97,8 +158,15 @@ impl Shield {
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("lists")))
             .unwrap_or_default();
-        let updated_lists=data.join("lists");
-        let choose_list=|name:&str|{let updated=updated_lists.join(name);if updated.is_file(){updated}else{lists_dir.join(name)}};
+        let updated_lists = data.join("lists");
+        let choose_list = |name: &str| {
+            let updated = updated_lists.join(name);
+            if updated.is_file() {
+                updated
+            } else {
+                lists_dir.join(name)
+            }
+        };
         let files = [
             ("EasyList", choose_list("easylist.txt")),
             ("EasyPrivacy", choose_list("easyprivacy.txt")),
@@ -133,8 +201,8 @@ impl Shield {
         let mut engine = Engine::default();
         let fresh = dat.is_file()
             && fs::read_to_string(&signature_path).is_ok_and(|saved| saved == signature);
-        let restored = fresh
-            && fs::read(&dat).is_ok_and(|bytes| engine.deserialize(&bytes).is_ok());
+        let restored =
+            fresh && fs::read(&dat).is_ok_and(|bytes| engine.deserialize(&bytes).is_ok());
 
         if !restored {
             let mut set = FilterSet::new(false);
@@ -163,10 +231,16 @@ impl Shield {
             }
         }
 
-        let resource_path=updated_lists.join("brave-resources.json");
-        let resource_path=if resource_path.is_file(){resource_path}else{lists_dir.join("brave-resources.json")};
-        if let Ok(contents)=fs::read_to_string(&resource_path) {
-            if let Ok(resources)=serde_json::from_str::<Vec<Resource>>(&contents) { engine.use_resources(resources); }
+        let resource_path = updated_lists.join("brave-resources.json");
+        let resource_path = if resource_path.is_file() {
+            resource_path
+        } else {
+            lists_dir.join("brave-resources.json")
+        };
+        if let Ok(contents) = fs::read_to_string(&resource_path) {
+            if let Ok(resources) = serde_json::from_str::<Vec<Resource>>(&contents) {
+                engine.use_resources(resources);
+            }
         }
 
         let exceptions_path = data.join("site-exceptions.json");
@@ -238,10 +312,7 @@ impl Shield {
     }
 
     fn host_for(value: &str) -> Option<String> {
-        let host = Url::parse(value)
-            .ok()?
-            .host_str()?
-            .to_ascii_lowercase();
+        let host = Url::parse(value).ok()?.host_str()?.to_ascii_lowercase();
         Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
     }
 
@@ -258,8 +329,7 @@ impl Shield {
     }
 
     fn is_excepted(&self, page_url: &str) -> bool {
-        Self::host_for(page_url)
-            .is_some_and(|host| self.is_excepted_host(&host))
+        Self::host_for(page_url).is_some_and(|host| self.is_excepted_host(&host))
     }
 
     /// Evalúa una solicitud ya interceptada por WebView2. El motor y las listas
@@ -273,31 +343,69 @@ impl Shield {
         resource_type: &str,
         method: &str,
     ) -> (bool, Option<String>, Option<String>) {
-        if !self.on { return (false, None, None); }
-        let resolved_page_url=if page_url.is_empty(){
-            self.pages.get(&tab_id).map(|stats|stats.url.clone()).unwrap_or_default()
-        }else{page_url.to_string()};
-        let page_host=self.pages.get(&tab_id).map(|stats|stats.host.as_str()).unwrap_or_default();
-        if self.is_excepted_host(page_host){return (false,None,None)}
-        let stats=self.pages.entry(tab_id).or_default();
-        stats.evaluated=stats.evaluated.saturating_add(1);
-        self.total_evaluated=self.total_evaluated.saturating_add(1);
-        let method=if method.trim().is_empty(){"get"}else{method};
-        let result=Request::new(target_url,&resolved_page_url,resource_type,&method.to_ascii_lowercase())
-            .map(|request|self.engine.check_network_request(&request))
+        if !self.on {
+            return (false, None, None);
+        }
+        let resolved_page_url = if page_url.is_empty() {
+            self.pages
+                .get(&tab_id)
+                .map(|stats| stats.url.clone())
+                .unwrap_or_default()
+        } else {
+            page_url.to_string()
+        };
+        let page_host = self
+            .pages
+            .get(&tab_id)
+            .map(|stats| stats.host.as_str())
             .unwrap_or_default();
-        let blocked=result.should_block();
+        if self.is_excepted_host(page_host) {
+            return (false, None, None);
+        }
+        let stats = self.pages.entry(tab_id).or_default();
+        stats.evaluated = stats.evaluated.saturating_add(1);
+        self.total_evaluated = self.total_evaluated.saturating_add(1);
+        let method = if method.trim().is_empty() {
+            "get"
+        } else {
+            method
+        };
+        let result = Request::new(
+            target_url,
+            &resolved_page_url,
+            resource_type,
+            &method.to_ascii_lowercase(),
+        )
+        .map(|request| self.engine.check_network_request(&request))
+        .unwrap_or_default();
+        let blocked = result.should_block();
         if blocked {
-            self.total_blocked=self.total_blocked.saturating_add(1);
-            let stats=self.pages.entry(tab_id).or_default();
-            stats.blocked=stats.blocked.saturating_add(1);
-            let logged_url=target_url.chars().take(260).collect::<String>();
-            stats.recent.push_front(BlockedEntry{url:logged_url,kind:resource_type.to_string()});
+            self.total_blocked = self.total_blocked.saturating_add(1);
+            let stats = self.pages.entry(tab_id).or_default();
+            stats.blocked = stats.blocked.saturating_add(1);
+            let logged_url = target_url.chars().take(260).collect::<String>();
+            stats.recent.push_front(BlockedEntry {
+                url: logged_url,
+                kind: resource_type.to_string(),
+            });
             stats.recent.truncate(MAX_RECENT_BLOCKS);
         }
-        let redirect=if blocked { result.redirect.filter(|value|value.starts_with("data:")&&value.len()<=2*1024*1024) } else { None };
-        let rewritten=if !blocked { result.rewritten_url.filter(|value|value.len()<=8192&&Url::parse(value).is_ok_and(|url|matches!(url.scheme(),"http"|"https"))) } else {None};
-        (blocked,redirect,rewritten)
+        let redirect = if blocked {
+            result
+                .redirect
+                .filter(|value| value.starts_with("data:") && value.len() <= 2 * 1024 * 1024)
+        } else {
+            None
+        };
+        let rewritten = if !blocked {
+            result.rewritten_url.filter(|value| {
+                value.len() <= 8192
+                    && Url::parse(value).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+            })
+        } else {
+            None
+        };
+        (blocked, redirect, rewritten)
     }
 
     pub fn should_block(
@@ -308,7 +416,8 @@ impl Shield {
         resource_type: &str,
         method: &str,
     ) -> bool {
-        self.inspect_request(tab_id,target_url,page_url,resource_type,method).0
+        self.inspect_request(tab_id, target_url, page_url, resource_type, method)
+            .0
     }
 
     pub fn toggle_site_exception(&mut self, page_url: &str) -> bool {
@@ -361,12 +470,16 @@ impl Shield {
     /// Aplica reglas específicas y habilita una consulta incremental, acotada, de
     /// clases e IDs genéricos. No permite que el documento ejecute comandos nativos.
     pub fn cosmetic_script(&self, page_url: &str) -> Option<String> {
-        if !self.on || self.is_excepted(page_url) { return None; }
+        if !self.on || self.is_excepted(page_url) {
+            return None;
+        }
         let resources = self.engine.url_cosmetic_resources(page_url);
         let mut selectors = resources.hide_selectors.into_iter().collect::<Vec<_>>();
         selectors.sort_unstable();
         let injected_script = resources.injected_script;
-        let dynamic_probe = if resources.generichide { String::new() } else {
+        let dynamic_probe = if resources.generichide {
+            String::new()
+        } else {
             r#"
 (()=> {
   if (window.__fortuneCosmeticProbe) return;
@@ -394,25 +507,62 @@ impl Shield {
 })();
 "#.to_string()
         };
-        if selectors.is_empty() && injected_script.trim().is_empty() && dynamic_probe.is_empty() { return None; }
-        let selectors_json=serde_json::to_string(&selectors).ok()?;
+        if selectors.is_empty() && injected_script.trim().is_empty() && dynamic_probe.is_empty() {
+            return None;
+        }
+        let selectors_json = serde_json::to_string(&selectors).ok()?;
         Some(format!("(()=>{{const selectors={selectors_json};if(selectors.length){{const style=document.createElement('style');style.id='fortune-cosmetic-static';style.textContent=selectors.map(s=>s+'{{display:none!important}}').join('\\n');(document.head||document.documentElement).appendChild(style);}}}})();\n{injected_script}\n{dynamic_probe}"))
     }
 
     /// Consulta filtros genéricos para lotes limitados provenientes de una página web.
     pub fn dynamic_cosmetic_script(&self, page_url: &str, payload: &str) -> Option<String> {
-        if !self.on || self.is_excepted(page_url) || payload.len()>12_000 { return None; }
-        let value=serde_json::from_str::<serde_json::Value>(payload).ok()?;
-        let valid=|item:&serde_json::Value| item.as_str().filter(|v|!v.is_empty()&&v.len()<=80&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-:".contains(&b))).map(str::to_string);
-        let classes=value.get("classes").and_then(|v|v.as_array()).into_iter().flatten().filter_map(valid).take(96).collect::<Vec<_>>();
-        let ids=value.get("ids").and_then(|v|v.as_array()).into_iter().flatten().filter_map(valid).take(96).collect::<Vec<_>>();
-        if classes.is_empty()&&ids.is_empty(){return None}
-        let resources=self.engine.url_cosmetic_resources(page_url);
-        if resources.generichide{return None}
-        let mut selectors=self.engine.hidden_class_id_selectors(classes,ids,&resources.exceptions);
-        selectors.sort_unstable();selectors.dedup();selectors.truncate(300);
-        if selectors.is_empty(){return None}
-        let json=serde_json::to_string(&selectors).ok()?;
+        if !self.on || self.is_excepted(page_url) || payload.len() > 12_000 {
+            return None;
+        }
+        let value = serde_json::from_str::<serde_json::Value>(payload).ok()?;
+        let valid = |item: &serde_json::Value| {
+            item.as_str()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 80
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-:".contains(&b))
+                })
+                .map(str::to_string)
+        };
+        let classes = value
+            .get("classes")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(valid)
+            .take(96)
+            .collect::<Vec<_>>();
+        let ids = value
+            .get("ids")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(valid)
+            .take(96)
+            .collect::<Vec<_>>();
+        if classes.is_empty() && ids.is_empty() {
+            return None;
+        }
+        let resources = self.engine.url_cosmetic_resources(page_url);
+        if resources.generichide {
+            return None;
+        }
+        let mut selectors =
+            self.engine
+                .hidden_class_id_selectors(classes, ids, &resources.exceptions);
+        selectors.sort_unstable();
+        selectors.dedup();
+        selectors.truncate(300);
+        if selectors.is_empty() {
+            return None;
+        }
+        let json = serde_json::to_string(&selectors).ok()?;
         Some(format!("(()=>{{const incoming={json};let applied=window.__fortuneAppliedCosmetic;if(!applied){{applied=window.__fortuneAppliedCosmetic=new Set();}}const room=Math.max(0,3000-applied.size);const fresh=incoming.filter(v=>!applied.has(v)).slice(0,room);if(!fresh.length)return;for(const v of fresh)applied.add(v);let e=document.getElementById('fortune-cosmetic-dynamic');if(!e){{e=document.createElement('style');e.id='fortune-cosmetic-dynamic';(document.head||document.documentElement).appendChild(e);}}e.textContent+='\\n'+fresh.map(v=>v+'{{display:none!important}}').join('\\n');}})();"))
     }
 }
@@ -455,7 +605,7 @@ pub fn attach(
                         return Ok(());
                     }
                     "sub_frame"
-                },
+                }
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
@@ -476,21 +626,30 @@ pub fn attach(
                 take(source)
             };
 
-            let (blocked,redirect,rewritten)=state
+            let (blocked, redirect, rewritten) = state
                 .try_borrow_mut()
-                .map(|mut shield|shield.inspect_request(tab_id,&url,&source_url,kind,&method))
-                .unwrap_or((false,None,None));
+                .map(|mut shield| shield.inspect_request(tab_id, &url, &source_url, kind, &method))
+                .unwrap_or((false, None, None));
             if blocked {
-                if let Some(destination)=redirect {
-                    let wide:Vec<u16>=destination.encode_utf16().chain([0]).collect();
-                    unsafe{request.SetUri(PCWSTR(wide.as_ptr()))?;}
+                if let Some(destination) = redirect {
+                    let wide: Vec<u16> = destination.encode_utf16().chain([0]).collect();
+                    unsafe {
+                        request.SetUri(PCWSTR(wide.as_ptr()))?;
+                    }
                 } else {
-                    args.SetResponse(&env.CreateWebResourceResponse(None,403,w!("Blocked by Fortune"),w!(""))?)?;
+                    args.SetResponse(&env.CreateWebResourceResponse(
+                        None,
+                        403,
+                        w!("Blocked by Fortune"),
+                        w!(""),
+                    )?)?;
                 }
                 changed();
-            } else if let Some(destination)=rewritten {
-                let wide:Vec<u16>=destination.encode_utf16().chain([0]).collect();
-                unsafe{request.SetUri(PCWSTR(wide.as_ptr()))?;}
+            } else if let Some(destination) = rewritten {
+                let wide: Vec<u16> = destination.encode_utf16().chain([0]).collect();
+                unsafe {
+                    request.SetUri(PCWSTR(wide.as_ptr()))?;
+                }
             }
             Ok(())
         }));
@@ -505,7 +664,9 @@ pub fn suspend(view: &ICoreWebView2) {
     // Una pestaña que está sonando no se suspende.
     if let Ok(v) = view.cast::<ICoreWebView2_8>() {
         let mut audio = windows_core::BOOL::default();
-        if unsafe { v.IsDocumentPlayingAudio(&mut audio) }.is_ok() && audio.as_bool() { return; }
+        if unsafe { v.IsDocumentPlayingAudio(&mut audio) }.is_ok() && audio.as_bool() {
+            return;
+        }
     }
     if let Ok(v) = view.cast::<ICoreWebView2_3>() {
         let done = webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));

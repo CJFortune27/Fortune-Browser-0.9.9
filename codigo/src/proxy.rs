@@ -93,7 +93,9 @@ fn serve(mut client: TcpStream) -> Option<()> {
     let _ = client.set_nodelay(true);
     let _client = track(&client, via)?;
     // Una conexión que no manda su petición no retiene un hueco para siempre.
-    client.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
+    client
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .ok()?;
     let mut head = Vec::new();
     let mut buf = [0u8; 4096];
     let end = loop {
