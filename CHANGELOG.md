@@ -13,14 +13,15 @@ Esta compilación es una vista previa técnica. No representa todavía el lanzam
 - Favicons reales por pestaña, obtenidos desde la API nativa de WebView2.
 - Gestor de descargas con búsqueda, filtros por estado, tarjetas de progreso y acciones rápidas; el desplegable compacto usa controles en línea.
 - Ventanas emergentes con límites más compactos, respetando mejor el tamaño solicitado por la página y el espacio disponible del monitor.
+- Instalador Inno Setup por usuario, con AppId estable para futuras actualizaciones y sin borrar el perfil de datos al instalar o desinstalar.
 - Modo privado con perfil WebView2 temporal independiente, datos de sesión no persistentes, historial separado y limpieza al cerrar la última pestaña y terminar descargas activas.
 - Reglas de protección y actualización validada de listas con posibilidad de rollback.
 - Licencia Apache 2.0 para el código original y avisos de licencias de terceros.
 - Validación automatizada de formato, pruebas y Clippy con advertencias tratadas como errores.
 
 ### Aún pendiente antes de la versión final
-- Completar CI y pruebas interactivas en equipos Windows reales; todavía no se ha hecho una auditoría manual de WebView2, varias ventanas, monitores y escalado DPI.
-- Instalador y firma Authenticode.
+- Pruebas interactivas de WebView2 en equipos Windows reales: ventanas, monitores, escalado DPI, perfiles privados y descargas.
+- Firma Authenticode con un certificado real de publicación.
 - Modularización de `main.rs` y revisión final de versión/documentación.
 
 Los cambios de esta vista previa no modifican los módulos de WhatsApp ni multimedia.

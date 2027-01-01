@@ -37,7 +37,7 @@ popd
 echo [6/7] Formateando y compilando Fortune Browser...
 pushd "%~dp0codigo"
 cargo fmt --all || goto rust_error
-cargo clippy --all-targets --locked || goto rust_error
+cargo clippy --all-targets --locked -- -D warnings || goto rust_error
 cargo test --locked || goto rust_error
 cargo build --release --locked || goto rust_error
 copy /Y "target\release\fortune-browser.exe" "%~dp0FortuneBrowser.exe" >nul || goto rust_error
@@ -60,10 +60,20 @@ copy /Y "%~dp0THIRD-PARTY-NOTICES.txt" "%~dp0dist\FortuneBrowser-1.0.0-Preview-w
 xcopy "%~dp0LICENSES" "%~dp0dist\FortuneBrowser-1.0.0-Preview-win64\LICENSES\\" /E /I /Y >nul || goto package_error
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%~dp0dist\FortuneBrowser-1.0.0-Preview-win64\*' -DestinationPath '%~dp0dist\FortuneBrowser-1.0.0-Preview-Windows-x64.zip' -Force" || goto package_error
 
+set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if exist "%ISCC%" (
+  set "FORTUNE_PACKAGE_DIR=%~dp0dist\FortuneBrowser-1.0.0-Preview-win64"
+  set "FORTUNE_OUTPUT_DIR=%~dp0dist"
+  "%ISCC%" "%~dp0installer.iss" || goto package_error
+) else (
+  echo Inno Setup 6 no esta instalado; se omitio el instalador. El ZIP portable si esta disponible.
+)
+
 echo.
 echo Fortune Browser 1.0.0 Preview se compilo y empaqueto correctamente.
 echo Ejecutable: %~dp0FortuneBrowser.exe
 echo ZIP portable: %~dp0dist\FortuneBrowser-1.0.0-Preview-Windows-x64.zip
+if exist "%~dp0dist\FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe" echo Instalador: %~dp0dist\FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe
 echo Conserva la carpeta completa junto al ejecutable.
 pause
 exit /b 0

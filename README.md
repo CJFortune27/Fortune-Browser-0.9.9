@@ -17,9 +17,10 @@ Esta rama reúne mejoras de estabilidad, descargas, navegación y mantenimiento 
 
 ## Descargar la compilación Preview
 
-El workflow de GitHub Actions genera un artefacto con este nombre:
+El workflow de GitHub Actions genera dos artefactos:
 
-`FortuneBrowser-1.0.0-Preview-Windows-x64`
+- `FortuneBrowser-1.0.0-Preview-Windows-x64` (ZIP portátil).
+- `FortuneBrowser-1.0.0-Preview-Windows-x64-Setup` (instalador por usuario).
 
 En GitHub, abre **Actions → Build Fortune Browser for Windows**, entra en la ejecución aprobada y descarga ese artefacto. El ZIP se llama:
 
@@ -27,11 +28,13 @@ En GitHub, abre **Actions → Build Fortune Browser for Windows**, entra en la e
 
 No se reemplaza ni se publica sobre la descarga estable `0.9.9`. El artefacto solo aparecerá cuando termine correctamente el workflow de esta rama.
 
-## Ejecutar
+## Instalar o ejecutar
 
-1. Extrae el ZIP completo en una carpeta.
-2. Mantén juntos `FortuneBrowser.exe`, `WebView2Loader.dll`, `extensions`, `wa`, `lists` y los archivos de avisos/licencias.
-3. Ejecuta `FortuneBrowser.exe`.
+**Instalador:** ejecuta `FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe`. Instala por usuario en `%LOCALAPPDATA%\Programs\Fortune Browser`, conserva el perfil de datos en `%LOCALAPPDATA%\Fortune` y permite que futuras versiones del mismo instalador actualicen la instalación existente. El desinstalador no elimina los datos personales.
+
+**ZIP portátil:** extrae el ZIP completo en una carpeta, conserva juntos `FortuneBrowser.exe`, `WebView2Loader.dll`, `extensions`, `wa`, `lists` y los archivos de avisos/licencias; después ejecuta `FortuneBrowser.exe`.
+
+Una versión 0.9.9 que se hubiera extraído manualmente desde un ZIP no se reemplaza automáticamente con el primer instalador. Comprueba la nueva instalación antes de borrar la carpeta portátil antigua.
 
 Se necesita Windows x64 y un WebView2 Runtime compatible con extensiones (120.0.2210.55 o posterior). No elimines `WebView2Loader.dll` ni las carpetas del paquete.
 
@@ -45,9 +48,11 @@ GitHub Actions ejecuta también las pruebas de JavaScript y Rust, Clippy, la com
 
 ## Alcance y pendientes
 
-Esta compilación sigue siendo Preview. Antes de declarar estable la 1.0.0 quedan pendientes el aislamiento real del modo privado, el instalador definitivo, la firma Authenticode cuando exista un certificado de publicación y las pruebas manuales de interfaz, ventanas, monitores y escalado DPI en Windows.
+Esta compilación sigue siendo Preview. El modo privado, el gestor de descargas rediseñado, el control de ventanas emergentes y el instalador por usuario están implementados en esta rama. El CI de Windows ha validado compilación y pruebas automatizadas.
 
-Los perfiles locales visuales actuales no son perfiles privados ni aíslan cookies o almacenamiento.
+Antes de declarar estable la 1.0.0 quedan pendientes las pruebas manuales de WebView2 en equipos reales (varias ventanas, monitores, escalado DPI y cierre de sesiones), la firma Authenticode con un certificado de publicación y una revisión final de versión. La modularización de `main.rs` se mantiene pendiente para no hacer una refactorización amplia sin pruebas de regresión suficientes.
+
+Los perfiles locales visuales no son perfiles privados ni aíslan cookies o almacenamiento.
 
 ## Licencias
 

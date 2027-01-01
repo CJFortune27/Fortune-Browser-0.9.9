@@ -22,6 +22,13 @@ PESTAÑAS
 - Con muchas pestañas, desplázate horizontalmente por la barra superior.
 - Las animaciones respetan la opción de movimiento reducido de Windows.
 
+INSTALADOR
+- FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe instala Fortune por usuario en %LOCALAPPDATA%\Programs\Fortune Browser; no necesita permisos de administrador.
+- El instalador conserva un AppId fijo para que futuras versiones del instalador actualicen esta misma instalación.
+- Los datos, cookies, marcadores y preferencias permanecen en %LOCALAPPDATA%\Fortune; el instalador y el desinstalador no borran esa carpeta.
+- Una carpeta portátil antigua (por ejemplo, la 0.9.9 extraída desde ZIP) no se reemplaza automáticamente: la primera instalación crea la instalación administrada por el instalador. Comprueba que la nueva versión inicia antes de borrar cualquier carpeta portátil anterior.
+- Si no se configura un certificado de publicación, el Setup y el ejecutable no llevan firma Authenticode; Windows puede mostrar una advertencia de editor desconocido. Descarga solo desde el repositorio oficial y comprueba el origen del archivo.
+
 MODO PRIVADO
 - Usa el botón de navegación privada o Ctrl+Mayús+N para abrir una pestaña privada.
 - Las pestañas privadas comparten un perfil WebView2 temporal distinto del perfil normal. Al cerrar la última pestaña privada y terminar sus descargas activas, Fortune elimina ese perfil temporal.
@@ -43,7 +50,7 @@ COMPILAR
 - Esta es una compilación Preview de preparación para 1.0.0; todavía no representa el lanzamiento final.
 - Windows x64 con Node.js 22, Corepack/pnpm y Rust/MSVC: ejecuta build-release.bat.
 - El script descarga la revisión fijada de la extensión oficial Proton VPN, compila sus archivos y los empaqueta con Fortune.
-- Alternativamente, descarga el artefacto FortuneBrowser-1.0.0-Preview-Windows-x64 desde Actions. Esta compilación Preview se mantiene separada de la descarga estable 0.9.9.
+- Alternativamente, descarga el artefacto FortuneBrowser-1.0.0-Preview-Windows-x64 desde Actions. También se genera el instalador FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe. Esta compilación Preview se mantiene separada de la descarga estable 0.9.9.
 
 DIAGNÓSTICO
 Si Fortune no inicia, revisa %LOCALAPPDATA%\Fortune\startup.log.
