@@ -1362,7 +1362,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         let nav_state = shared_state.clone();
         let download_store_start = shared_downloads.clone();
-        let download_store_finish = shared_downloads.clone();
         let is_new_tab = url == NEW_TAB_URL;
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_additional_browser_args(&tab_args)
@@ -2248,6 +2247,61 @@ mod stabilization_tests {
         assert_eq!(data.history[0].title, "Recuperado");
         assert_eq!(data.history[0].visits, 3);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    fn test_download_store(label: &str) -> DownloadStore {
+        let dir = temporary_profile_dir(label);
+        DownloadStore {
+            entries: VecDeque::new(),
+            next_id: 1,
+            history_path: dir.join("downloads.json"),
+            downloads_dir: dir.join("Downloads"),
+            operations: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn completion_matches_destination_when_two_downloads_share_url() {
+        let mut store = test_download_store("same-url");
+        let url = "https://example.com/archive.zip";
+        let first = std::env::temp_dir().join("fortune-download-first.zip");
+        let second = std::env::temp_dir().join("fortune-download-second.zip");
+        store.start(11, url.into(), first.clone());
+        store.start(12, url.into(), second.clone());
+
+        store.finish(url, Some(first.clone()), true);
+
+        let completed = store.entries.iter().find(|entry| entry.path == first.to_string_lossy()).unwrap();
+        let active = store.entries.iter().find(|entry| entry.path == second.to_string_lossy()).unwrap();
+        assert_eq!(completed.status, "Completada");
+        assert_eq!(active.status, "En curso");
+        assert_eq!(completed.tab_id, 11);
+        assert_eq!(active.tab_id, 12);
+    }
+
+    #[test]
+    fn failed_completion_does_not_leave_download_in_progress() {
+        let mut store = test_download_store("failed");
+        let url = "https://example.com/file.bin";
+        let path = std::env::temp_dir().join("fortune-download-failed.bin");
+        store.start(3, url.into(), path.clone());
+
+        store.finish(url, Some(path.clone()), false);
+
+        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy()).unwrap();
+        assert_eq!(entry.status, "Fallida");
+    }
+
+    #[test]
+    fn closing_download_owner_marks_unavailable_operation_interrupted() {
+        let mut store = test_download_store("tab-close");
+        let path = std::env::temp_dir().join("fortune-download-tab-close.bin");
+        store.start(42, "https://example.com/file.bin".into(), path.clone());
+        store.cancel_for_tab(42);
+
+        let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy()).unwrap();
+        assert_eq!(entry.status, "Interrumpida");
+        assert!(!store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
     }
 
     #[test]
