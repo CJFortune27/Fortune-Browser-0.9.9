@@ -2303,6 +2303,7 @@ mod stabilization_tests {
         assert_eq!(active.status, "En curso");
         assert_eq!(completed.tab_id, 11);
         assert_eq!(active.tab_id, 12);
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
     #[test]
@@ -2316,6 +2317,7 @@ mod stabilization_tests {
 
         let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
         assert_eq!(entry.status, "Fallida");
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
     #[test]
@@ -2333,6 +2335,7 @@ mod stabilization_tests {
         assert_eq!(other.status, "En curso");
         assert_eq!(other.tab_id, 43);
         assert!(!store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
+        let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
     }
 
     #[test]
