@@ -662,16 +662,25 @@ struct BrowserData {
 impl BrowserData {
     fn load(data_dir: &Path) -> Self {
         fn read_records(path: &Path, limit: usize) -> VecDeque<PageRecord> {
-            let Ok(raw) = fs::read_to_string(path) else { return VecDeque::new(); };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { return VecDeque::new(); };
-            value.as_array().into_iter().flatten().filter_map(|item| {
-                Some(PageRecord {
-                    title: item.get("title")?.as_str()?.to_string(),
-                    url: item.get("url")?.as_str()?.to_string(),
-                    visits: item.get("visits").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
-                })
-            }).filter(|item| item.url.starts_with("http://") || item.url.starts_with("https://"))
-              .take(limit).collect()
+            let parse_records = |candidate: &Path| -> Option<VecDeque<PageRecord>> {
+                let raw = fs::read_to_string(candidate).ok()?;
+                let value = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+                let records = value.as_array()?;
+                Some(records.iter().filter_map(|item| {
+                    Some(PageRecord {
+                        title: item.get("title")?.as_str()?.to_string(),
+                        url: item.get("url")?.as_str()?.to_string(),
+                        visits: item.get("visits").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+                    })
+                }).filter(|item| item.url.starts_with("http://") || item.url.starts_with("https://"))
+                  .take(limit).collect())
+            };
+
+            // Recupera respaldos que una versión anterior pudo dejar al fallar
+            // durante el reemplazo. Los guardados nuevos ya no generan .bak.
+            parse_records(path)
+                .or_else(|| parse_records(&path.with_extension("json.replace.bak")))
+                .unwrap_or_default()
         }
         let bookmarks_path = data_dir.join("bookmarks.json");
         let history_path = data_dir.join("history.json");
@@ -695,34 +704,9 @@ impl BrowserData {
             return;
         }
 
-        // El rename evita dejar un JSON parcialmente escrito si el proceso se
-        // interrumpe durante el guardado. En Windows puede fallar al reemplazar
-        // un destino existente, por lo que se conserva una copia recuperable.
-        if fs::rename(&temporary, path).is_ok() {
-            return;
-        }
-
-        let backup = path.with_extension("json.replace.bak");
-        let had_original = path.is_file();
-        let _ = fs::remove_file(&backup);
-        if had_original {
-            if fs::copy(path, &backup).is_err() {
-                let _ = fs::remove_file(&temporary);
-                return;
-            }
-            if fs::remove_file(path).is_err() {
-                let _ = fs::remove_file(&temporary);
-                let _ = fs::remove_file(&backup);
-                return;
-            }
-        }
-
-        if fs::rename(&temporary, path).is_ok() {
-            let _ = fs::remove_file(&backup);
-        } else {
-            if had_original {
-                let _ = fs::copy(&backup, path);
-            }
+        // El temporal está junto al destino: rename sustituye el archivo
+        // existente sin borrarlo antes ni necesitar un respaldo manual.
+        if fs::rename(&temporary, path).is_err() {
             let _ = fs::remove_file(&temporary);
         }
     }
@@ -2206,14 +2190,39 @@ mod stabilization_tests {
     }
 
     #[test]
-    fn history_and_bookmarks_are_written_from_a_complete_temporary_file() {
+    fn history_and_bookmarks_replace_existing_files_without_manual_backup() {
         let dir = temporary_profile_dir("browser-data-save");
         let path = dir.join("history.json");
+        fs::write(&path, b"[{invalid old data}]").unwrap();
+
         let records = VecDeque::from([record("Fortune", "https://example.com/", 2)]);
         BrowserData::save_records(&path, &records);
+
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved[0]["title"], "Fortune");
         assert!(!dir.join("history.json.tmp").exists());
+        assert!(!dir.join("history.json.replace.bak").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_load_recovers_a_legacy_replace_backup_when_primary_is_invalid() {
+        let dir = temporary_profile_dir("browser-data-backup-recovery");
+        fs::write(dir.join("history.json"), b"{invalid json").unwrap();
+        let backup = serde_json::json!([{
+            "title": "Recuperado",
+            "url": "https://example.com/legacy",
+            "visits": 3
+        }]);
+        fs::write(
+            dir.join("history.json.replace.bak"),
+            serde_json::to_vec(&backup).unwrap(),
+        ).unwrap();
+
+        let data = BrowserData::load(&dir);
+        assert_eq!(data.history.len(), 1);
+        assert_eq!(data.history[0].title, "Recuperado");
+        assert_eq!(data.history[0].visits, 3);
         let _ = fs::remove_dir_all(dir);
     }
 
