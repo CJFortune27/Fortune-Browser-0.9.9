@@ -273,11 +273,11 @@ fn popup_position(
     const BOTTOM_MARGIN: i64 = 48;
     let left = monitor_position.x as i64 + MARGIN;
     let top = monitor_position.y as i64 + MARGIN;
-    let right = (monitor_position.x as i64 + monitor_size.width as i64
-        - popup_size.width as i64 - MARGIN)
-        .max(left);
-    let bottom = (monitor_position.y as i64 + monitor_size.height as i64
-        - popup_size.height as i64 - BOTTOM_MARGIN)
+    let right =
+        (monitor_position.x as i64 + monitor_size.width as i64 - popup_size.width as i64 - MARGIN)
+            .max(left);
+    let bottom = (monitor_position.y as i64 + monitor_size.height as i64 - popup_size.height as i64
+        - BOTTOM_MARGIN)
         .max(top);
     PhysicalPosition::new(
         (centered.x as i64).clamp(left, right) as i32,
@@ -348,8 +348,7 @@ impl Windows {
                     .as_ref()
                     .map(|value| (value.position(), value.size()))
                     .unwrap_or((PhysicalPosition::new(0, 0), main.outer_size()));
-                let logical_size =
-                    popup_logical_size(requested, monitor_size, main.scale_factor());
+                let logical_size = popup_logical_size(requested, monitor_size, main.scale_factor());
                 let window = WindowBuilder::new()
                     .with_title(format!("{} · Fortune Browser", host_of(&r.url)))
                     .with_inner_size(logical_size)
@@ -362,8 +361,10 @@ impl Windows {
                     let main_size = main.outer_size();
                     let popup_outer_size = window.outer_size();
                     let centered = PhysicalPosition::new(
-                        main_position.x + (main_size.width as i32 - popup_outer_size.width as i32) / 2,
-                        main_position.y + (main_size.height as i32 - popup_outer_size.height as i32) / 2,
+                        main_position.x
+                            + (main_size.width as i32 - popup_outer_size.width as i32) / 2,
+                        main_position.y
+                            + (main_size.height as i32 - popup_outer_size.height as i32) / 2,
                     );
                     window.set_outer_position(popup_position(
                         centered,
@@ -678,4 +679,3 @@ mod popup_geometry_tests {
         assert!(size.height <= 780.0);
     }
 }
-
