@@ -67,6 +67,7 @@ struct PopupRequest {
     args: ICoreWebView2NewWindowRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
     env: ICoreWebView2Environment,
+    is_private: bool,
 }
 struct Dialog {
     view: u32,
@@ -104,7 +105,7 @@ fn host_of(url: &str) -> String {
 }
 
 /// Conecta una vista (pestaña, emergente o la propia interfaz).
-pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_core::Result<()> {
+pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>, is_private: bool) -> windows_core::Result<()> {
     let core = view.webview();
     unsafe {
         let mut token = Default::default();
@@ -194,7 +195,7 @@ pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_co
                     args.SetHandled(true)?;
                     if !rules::is_popup(&url, &opener, size.is_some(), user.as_bool()) {
                         if !url.is_empty() && url != "about:blank" {
-                            let _ = popups.send_event(Msg::Open(url));
+                            let _ = popups.send_event(Msg::Open(url, is_private));
                         }
                         return Ok(());
                     }
@@ -207,6 +208,7 @@ pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_co
                             size,
                             deferral: args.GetDeferral()?,
                             env,
+                            is_private,
                             args,
                         }),
                         &popups,
@@ -386,7 +388,7 @@ impl Windows {
                     .iter()
                     .find(|p| p.id == r.opener)
                     .map_or(r.opener, |p| p.root);
-                attach(&view, id, proxy.clone()).ok()?;
+                attach(&view, id, proxy.clone(), r.is_private).ok()?;
                 Some(Popup {
                     id,
                     root,
@@ -403,7 +405,7 @@ impl Windows {
                     self.popups.push(popup);
                 }
             } else if !r.url.is_empty() && r.url != "about:blank" {
-                let _ = proxy.send_event(Msg::Open(r.url));
+                let _ = proxy.send_event(Msg::Open(r.url, r.is_private));
             }
             let _ = r.deferral.Complete();
         }

@@ -16,6 +16,7 @@ pub fn browser_shortcut_command(key: u32, control: bool, shift: bool) -> Option<
         0x44 => Some("bookmark-add".into()),
         0x4A => Some("panel downloads".into()),
         0x52 => Some("reload".into()),
+        0x4E if shift => Some("private-new".into()),
         0x31..=0x39 => Some(format!("tab-index {}", key - 0x30)),
         _ => None,
     }
@@ -47,6 +48,7 @@ mod tests {
 
     #[test]
     fn shortcut_mapping_preserves_navigation_commands() {
+        assert_eq!(browser_shortcut_command(0x4E, true, true).as_deref(), Some("private-new"));
         assert_eq!(
             browser_shortcut_command(0x09, true, false).as_deref(),
             Some("tab-next")

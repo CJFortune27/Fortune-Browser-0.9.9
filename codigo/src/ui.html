@@ -218,6 +218,20 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
 #tabContextMenu button:hover{background:var(--surface2);border-color:var(--line);color:var(--text)}
 .tab.pinned{min-width:62px;max-width:78px;padding-left:6px}
 .tab.pinned .tab-title{max-width:42px}
+.tab.private{border-style:dashed;border-color:color-mix(in srgb,var(--accent2) 58%,var(--line))}
+.private-badge{flex:0 0 auto;padding:4px 7px;border-radius:6px;border:1px solid color-mix(in srgb,var(--accent2) 55%,var(--line));background:color-mix(in srgb,var(--accent2) 14%,var(--surface));color:var(--accent2);font-size:9px;font-weight:800;letter-spacing:.07em}
+.private-badge[hidden]{display:none}
+body.private-mode #bookmarkAddButton,
+body.private-mode #bookmarksButton,
+body.private-mode #historyButton,
+body.private-mode #profileButton,
+body.private-mode #settingsButton,
+body.private-mode #vpnBtn,
+body.private-mode #waButton,
+body.private-mode #profilePanel,
+body.private-mode #settingsPanel,
+body.private-mode #bookmarksPanel,
+body.private-mode #historyPanel{display:none!important}
 
 .tab-audio{width:19px;min-width:19px;height:20px;min-height:20px;padding:0;border:0;background:transparent;color:var(--muted);font-size:11px;display:inline-flex;align-items:center;justify-content:center}
 .tab-audio[hidden]{display:none}
@@ -236,13 +250,14 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
       <button role="menuitem" data-action="close">Cerrar pestaña</button>
     </div>
     <button class="icon-button" onclick="s('new')" title="Nueva pestaña" aria-label="Nueva pestaña"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-    <button class="icon-button" onclick="s('bookmark-add')" title="Guardar marcador" aria-label="Guardar marcador"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
-    <button class="icon-button" onclick="s('panel bookmarks')" title="Marcadores" aria-label="Marcadores"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4V4Z"/></svg></button>
-    <button class="icon-button" onclick="s('panel history')" title="Historial" aria-label="Historial"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
+    <button class="icon-button" onclick="s('private-new')" title="Nueva pestaña privada (Ctrl+Mayús+N)" aria-label="Nueva pestaña privada"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11c0-4 3-7 9-7s9 3 9 7l-3 6h-4l-2-2-2 2H6l-3-6Z"/><circle cx="8.5" cy="12" r="1"/><circle cx="15.5" cy="12" r="1"/></svg></button>
+    <button class="icon-button" id="bookmarkAddButton" onclick="s('bookmark-add')" title="Guardar marcador" aria-label="Guardar marcador"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
+    <button class="icon-button" id="bookmarksButton" onclick="s('panel bookmarks')" title="Marcadores" aria-label="Marcadores"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4V4Z"/></svg></button>
+    <button class="icon-button" id="historyButton" onclick="s('panel history')" title="Historial" aria-label="Historial"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
     <button class="icon-button" onclick="s('panel find')" title="Buscar en la página (Ctrl+F)" aria-label="Buscar en la página"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button>
     <button class="icon-button" onclick="s('print')" title="Imprimir página" aria-label="Imprimir página"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/></svg></button>
     <button class="profile-button" id="profileButton" onclick="s('panel profile')" title="Perfil local">P</button>
-    <button class="icon-button" onclick="s('panel settings')" title="Ajustes" aria-label="Ajustes"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4 1.4-1.1a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1 0 2Z"/></svg></button>
+    <button class="icon-button" id="settingsButton" onclick="s('panel settings')" title="Ajustes" aria-label="Ajustes"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4 1.4-1.1a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1 0 2Z"/></svg></button>
   </div>
   <div id="navline">
     <button class="icon-button" onclick="s('back')" title="Atrás" aria-label="Atrás"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6M9 12h12"/></svg></button>
@@ -251,9 +266,10 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     <button class="icon-button" onclick="s('home')" title="Página de inicio" aria-label="Página de inicio"><svg width="15" height="15" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v10h14V10M9 20v-6h6v6"/></svg></button>
     <span id="lock">●</span>
     <div id="addressWrap"><input id="address" placeholder="Buscar o escribir dirección" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="addressSuggestions"><div id="addressSuggestions" hidden role="listbox" aria-label="Sugerencias"></div></div>
+    <span id="privateBadge" class="private-badge" hidden aria-label="Modo de navegación privada">PRIVADO</span>
     <button class="icon-button" id="downloadsButton" title="Descargas" aria-label="Descargas" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M5 18v2h14v-2"/></svg><span id="downloadBadge" hidden></span></button>
     <button class="icon-button" id="vpnBtn" title="Abrir Proton VPN" aria-label="Abrir Proton VPN" aria-expanded="false" onclick="toggleProtonPopup()">VPN</button>
-    <button class="icon-button" onclick="waToggle()" title="WhatsApp"><svg width="17" height="17" fill="#25D366" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg><span id="waBadge"></span></button>
+    <button class="icon-button" id="waButton" onclick="waToggle()" title="WhatsApp"><svg width="17" height="17" fill="#25D366" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg><span id="waBadge"></span></button>
     <button id="shieldButton" onclick="s('panel shield')" title="Ver actividad del bloqueador" aria-label="Protección de Fortune" aria-expanded="false" aria-controls="shieldPanel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg> <span id="shieldMini">0</span></button>
   </div>
   <div id="downloadToast" aria-live="polite" aria-atomic="true"></div>
@@ -875,19 +891,20 @@ function renderTabs(items,current){
     c.chip.dataset.muted=tab.muted?'true':'false';
     c.chip.classList.add('tab');c.chip.classList.toggle('active',index===current);
     c.chip.classList.toggle('pinned',!!tab.pinned);
+    c.chip.classList.toggle('private',!!tab.private);
     const faviconUrl=typeof tab.favicon==='string'&&/^https?:\/\//i.test(tab.favicon)?tab.favicon:'';
     if(c.favicon.dataset.src!==faviconUrl){c.favicon.dataset.src=faviconUrl;c.favicon.hidden=!faviconUrl;if(faviconUrl)c.favicon.src=faviconUrl;else c.favicon.removeAttribute('src')}
     c.title.setAttribute('aria-label','Cambiar a '+(tab.title||'Nueva pestaña'));
     c.title.onclick=()=>{if(Date.now()<ignoreTabClickUntil)return;s('tab',String(index))};
     const title=tab.title||'Nueva pestaña';
-    const visibleTitle=(tab.pinned?'📌 ':'')+title;
+    const visibleTitle=(tab.private?'◉ ':'')+(tab.pinned?'📌 ':'')+title;
     if(c.title.textContent!==visibleTitle)c.title.textContent=visibleTitle;
     c.title.title=tab.title||tab.url||'Nueva pestaña';
     c.title.classList.toggle('busy',busy.includes(tab.id));
     c.audio.hidden=!(tab.audioPlaying||tab.muted);
     c.audio.textContent=tab.muted?'🔇':'🔊';c.audio.title=tab.muted?'Activar sonido':'Silenciar pestaña';
     c.audio.setAttribute('aria-label',c.audio.title);
-    c.close.hidden=items.length<2;
+    c.close.hidden=items.length<2&&!tab.private;
     if(list.children[index]!==c.chip)list.insertBefore(c.chip,list.children[index]||null);
   });
   for(const[id,c]of chips){
@@ -1144,6 +1161,11 @@ function render(data){
   const themeKey=(data.theme||'wine')+'|'+(data.accent||'');
   if(themeKey!==lastThemeKey){lastThemeKey=themeKey;applyTheme(data.theme||'wine',data.accent||'')}
   document.body.classList.toggle('fs',!!data.fullscreen);
+  const activeTabData=(data.tabs||[])[data.current||0];
+  const privateMode=!!activeTabData?.private;
+  document.body.classList.toggle('private-mode',privateMode);
+  const privateBadge=document.getElementById('privateBadge');
+  if(privateBadge)privateBadge.hidden=!privateMode;
   renderTabs(data.tabs||[],data.current||0);
   const rawAddress=data.url||'';
   const nextAddress=rawAddress==='fortune://newtab'||rawAddress.startsWith('data:text/html;charset=utf-8;base64,')?'':rawAddress;

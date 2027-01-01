@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod navigation;
+mod privacy;
 mod shield;
 mod storage;
 
@@ -346,7 +347,16 @@ fn load_session(dir: &Path) -> (Vec<(String, String, bool, bool)>, usize) {
     (tabs, current)
 }
 fn save_session(dir: &Path, tabs: &[Tab], current: usize) {
-    let value = serde_json::json!({"version":1,"current":current.min(tabs.len().saturating_sub(1)),"tabs":tabs.iter().map(|t|serde_json::json!({"url":t.url,"title":t.title,"pinned":t.pinned,"muted":t.muted})).collect::<Vec<_>>()});
+    let persistent = tabs.iter().filter(|tab| !tab.is_private).collect::<Vec<_>>();
+    let current_id = tabs.get(current).filter(|tab| !tab.is_private).map(|tab| tab.id);
+    let saved_current = current_id.and_then(|id| persistent.iter().position(|tab| tab.id == id)).unwrap_or(0);
+    let value = serde_json::json!({
+        "version": 1,
+        "current": saved_current.min(persistent.len().saturating_sub(1)),
+        "tabs": persistent.iter().map(|tab| serde_json::json!({
+            "url": tab.url, "title": tab.title, "pinned": tab.pinned, "muted": tab.muted,
+        })).collect::<Vec<_>>(),
+    });
     if let Ok(bytes) = serde_json::to_vec_pretty(&value) {
         let _ = atomic_write(&dir.join("session.json"), &bytes);
     }
@@ -922,8 +932,15 @@ struct Tab {
     pinned: bool,
     audio_playing: bool,
     muted: bool,
+    is_private: bool,
     view: Option<WebView>,
     used: u64,
+}
+
+struct PrivateRuntime {
+    profile_dir: PathBuf,
+    context: WebContext,
+    shield: Rc<RefCell<shield::Shield>>,
 }
 
 fn reorder_tabs(
@@ -987,7 +1004,7 @@ enum Msg {
     SourceUrl(u32, String),
     Title(u32, String),
     Loaded(u32, String),
-    Open(String),
+    Open(String, bool),
     Count,
     DownloadsChanged,
     DownloadStateChanged(u64, String, Option<PathBuf>, u64, u64, bool),
@@ -1107,6 +1124,7 @@ fn set_site_permission(
 
 #[derive(Clone)]
 struct DownloadEntry {
+    is_private: bool,
     id: u64,
     tab_id: u32,
     url: String,
@@ -1162,6 +1180,7 @@ impl DownloadStore {
                                     .unwrap_or(0),
                                 can_resume: false,
                                 operation_attached: false,
+                                is_private: false,
                             });
                         }
                     }
@@ -1268,16 +1287,15 @@ impl DownloadStore {
     }
 
     fn start(&mut self, tab_id: u32, url: String, path: PathBuf) {
+        self.start_with_privacy(tab_id, url, path, false);
+    }
+
+    fn start_with_privacy(&mut self, tab_id: u32, url: String, path: PathBuf, is_private: bool) {
         let entry = DownloadEntry {
-            id: self.next_id,
-            tab_id,
-            url,
+            id: self.next_id, is_private, tab_id, url,
             path: path.to_string_lossy().to_string(),
-            status: "En curso".into(),
-            received_bytes: 0,
-            total_bytes: 0,
-            can_resume: false,
-            operation_attached: false,
+            status: "En curso".into(), received_bytes: 0, total_bytes: 0,
+            can_resume: false, operation_attached: false,
         };
         self.next_id = self.next_id.saturating_add(1);
         self.entries.push_front(entry);
@@ -1332,7 +1350,7 @@ impl DownloadStore {
     }
 
     fn save(&self) {
-        let value = self.entries.iter().map(|entry| serde_json::json!({
+        let value = self.entries.iter().filter(|entry| !entry.is_private).map(|entry| serde_json::json!({
             "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "status": entry.status,
             "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes, "can_resume": entry.can_resume,
         })).collect::<Vec<_>>();
@@ -1341,8 +1359,8 @@ impl DownloadStore {
         }
     }
 
-    fn snapshot(&self) -> Vec<serde_json::Value> {
-        self.entries.iter().map(|entry| serde_json::json!({
+    fn snapshot(&self, is_private: bool) -> Vec<serde_json::Value> {
+        self.entries.iter().filter(|entry| entry.is_private == is_private).map(|entry| serde_json::json!({
             "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
             "status": entry.status,
             "received": entry.received_bytes, "total": entry.total_bytes, "canResume": entry.can_resume,
@@ -1382,6 +1400,19 @@ impl DownloadStore {
         self.entries.iter().any(|entry| {
             entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume
         })
+    }
+
+    fn has_active_private(&self) -> bool {
+        self.entries.iter().any(|entry| entry.is_private
+            && (entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume))
+    }
+
+    fn clear_private_entries(&mut self) {
+        let ids = self.entries.iter().filter(|entry| entry.is_private)
+            .map(|entry| entry.id).collect::<Vec<_>>();
+        for id in ids { self.operations.remove(&id); }
+        self.entries.retain(|entry| !entry.is_private);
+        self.save();
     }
     fn url_for(&self, id: u64) -> Option<String> {
         self.entries
@@ -1452,10 +1483,8 @@ impl DownloadStore {
             .map(|entry| PathBuf::from(&entry.path))
     }
 
-    fn clear_finished(&mut self) {
-        self.entries.retain(|entry| {
-            entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume
-        });
+    fn clear_finished(&mut self, is_private: bool) {
+        self.entries.retain(|entry| entry.is_private != is_private || entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume);
         self.save();
     }
 }
@@ -1961,6 +1990,7 @@ fn tab_record(tab: &Tab) -> serde_json::Value {
         "pinned": tab.pinned,
         "audioPlaying": tab.audio_playing,
         "muted": tab.muted,
+        "private": tab.is_private,
     })
 }
 
@@ -2203,7 +2233,7 @@ impl SingleInstance {
                             continue;
                         };
                         if matches!(url.scheme(), "http" | "https") {
-                            let _ = proxy.send_event(Msg::Open(url.to_string()));
+                            let _ = proxy.send_event(Msg::Open(url.to_string(), false));
                         }
                     }
                 }
@@ -2331,6 +2361,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup_urls = command_line_urls();
     let data_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("Fortune");
     fs::create_dir_all(&data_dir)?;
+    let private_profile_root = std::env::temp_dir().join("FortuneBrowser").join("PrivateSessions");
+    privacy::cleanup_stale_private_profiles(&private_profile_root)?;
+    let private_runtime: Rc<RefCell<Option<PrivateRuntime>>> = Rc::new(RefCell::new(None));
+    let private_runtime_for_tabs = private_runtime.clone();
+    let private_runtime_for_shield = private_runtime.clone();
+    let private_runtime_for_cleanup = private_runtime.clone();
+    let private_profile_root_for_tabs = private_profile_root.clone();
+    let private_profile_root_for_cleanup = private_profile_root.clone();
 
     let state = Rc::new(RefCell::new(shield::Shield::load(&data_dir)));
     let mut loaded_preferences = Preferences::load(&data_dir);
@@ -2421,7 +2459,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(cmd) = body.strip_prefix("wa ") { wa_cmd(cmd); } else { let _ = bar_ipc_proxy.send_event(Msg::Ui(body)); }
         })
         .build_as_child(&window)?;
-    win::attach(&bar, win::BAR_ID, events.create_proxy())?;
+    win::attach(&bar, win::BAR_ID, events.create_proxy(), false)?;
 
     let native_proxy = events.create_proxy();
     let mut windows = win::Windows::default();
@@ -2448,12 +2486,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let page_shield_panel_active = shield_panel_active.clone();
     let shared_state = state.clone();
     let shared_downloads = downloads.clone();
+    let private_context_for_tabs = private_runtime_for_tabs.clone();
+    let private_profile_root_for_factory = private_profile_root_for_tabs.clone();
+    let private_filter_source = data_dir.clone();
     let shared_preferences = preferences.clone();
     let mut make_tab = move |parent: &Window,
                              id: u32,
                              url: &str,
+                             is_private: bool,
                              area: Rect|
           -> Result<WebView, Box<dyn std::error::Error>> {
+        let mut private_guard = if is_private { Some(private_context_for_tabs.borrow_mut()) } else { None };
+        if let Some(runtime_ref) = private_guard.as_mut() {
+            let runtime_slot: &mut Option<PrivateRuntime> = &mut **runtime_ref;
+            if runtime_slot.is_none() {
+                let profile_dir = privacy::create_private_profile(&private_profile_root_for_factory)?;
+                privacy::copy_filter_lists(&private_filter_source, &profile_dir)?;
+                let private_shield = Rc::new(RefCell::new(shield::Shield::load(&profile_dir)));
+                let context = WebContext::new(Some(profile_dir.clone()));
+                *runtime_slot = Some(PrivateRuntime { profile_dir, context, shield: private_shield });
+            }
+        }
+        let tab_shield = if is_private {
+            private_guard.as_ref().expect("private context guard").as_ref()
+                .expect("private runtime initialized").shield.clone()
+        } else { shared_state.clone() };
+        let web_context: &mut WebContext = if let Some(runtime_ref) = private_guard.as_mut() {
+            let runtime_slot: &mut Option<PrivateRuntime> = &mut **runtime_ref;
+            &mut runtime_slot.as_mut().expect("private runtime initialized").context
+        } else { &mut context };
         let (p_nav, p_title, p_open, p_blocked, p_finished, p_download_start) = (
             proxy.clone(),
             proxy.clone(),
@@ -2468,18 +2529,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let page_popup_active = page_downloads_popup_active.clone();
         let page_proton_active = page_proton_popup_active.clone();
         let page_shield_active = page_shield_panel_active.clone();
-        let nav_state = shared_state.clone();
+        let nav_state = tab_shield.clone();
         let download_store_start = shared_downloads.clone();
         let page_pending_download_saves = pending_saves_for_tabs.clone();
         let is_new_tab = url == NEW_TAB_URL;
-        let mut builder = WebViewBuilder::new_with_web_context(&mut context)
+        let mut builder = WebViewBuilder::new_with_web_context(web_context)
             .with_additional_browser_args(&tab_args)
             .with_bounds(area)
             .with_hotkeys_zoom(true)
             // Todas las vistas comparten el mismo WebContext/perfil que la barra.
             // WebView2 exige que AreBrowserExtensionsEnabled tenga el mismo valor
             // para cada vista que reutiliza ese directorio de datos.
-            .with_browser_extensions_enabled(true)
+            .with_browser_extensions_enabled(!is_private)
             .with_initialization_script(DOWNLOADS_PAGE_DISMISS_SCRIPT)
             .with_ipc_handler(move |request| {
                 let body = request.into_body();
@@ -2497,7 +2558,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
         if is_new_tab {
-            let html = build_new_tab_html(&shared_preferences.borrow());
+            let private_preferences = Preferences::default();
+            let html = if is_private { build_new_tab_html(&private_preferences) } else { build_new_tab_html(&shared_preferences.borrow()) };
             builder = builder.with_html(html);
         }
         let page = builder
@@ -2527,7 +2589,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 *path = destination.clone();
                 download_store_start
                     .borrow_mut()
-                    .start(id, url, destination.clone());
+                    .start_with_privacy(id, url, destination.clone(), is_private);
                 let _ = p_download_start.send_event(Msg::DownloadsChanged);
                 true
             })
@@ -2637,13 +2699,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         shield::attach(
             &page.environment(),
             &page.webview(),
-            shared_state.clone(),
+            tab_shield.clone(),
             id,
             move || {
                 let _ = p_blocked.send_event(Msg::Count);
             },
         )?;
-        win::attach(&page, id, p_open)?;
+        win::attach(&page, id, p_open, is_private)?;
         attach_source_tracking(&page, id, proxy.clone());
         let _ = attach_download_progress(
             &page.webview(),
@@ -2672,7 +2734,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             favicon_uri: None,
             pinned: false,
             audio_playing: false,
-            muted: false,
+            muted: false, is_private: false,
             view: None,
             used: 0,
         }]
@@ -2688,7 +2750,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 favicon_uri: None,
                 pinned,
                 audio_playing: false,
-                muted,
+                muted, is_private: false,
                 view: None,
                 used: 0,
             })
@@ -2715,7 +2777,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 favicon_uri: None,
                 pinned: false,
                 audio_playing: false,
-                muted: false,
+                muted: false, is_private: false,
                 view: None,
                 used: 0,
             });
@@ -2729,7 +2791,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tabs.iter().map(|tab| (tab.id, tab.url.clone())).collect();
     let active_url = tabs[current].url.clone();
     let active_id = tabs[current].id;
-    tabs[current].view = Some(make_tab(&window, active_id, &active_url, body)?);
+    tabs[current].view = Some(make_tab(&window, active_id, &active_url, tabs[current].is_private, body)?);
     if tabs[current].muted {
         if let Some(view) = tabs[current].view.as_ref() {
             if let Ok(core) = view.webview().cast::<ICoreWebView2_8>() {
@@ -2755,6 +2817,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut last_download_refresh = Instant::now();
     let mut download_refresh_pending = false;
 
+    let normal_shield_for_tabs = state.clone();
+    let private_runtime_for_events = private_runtime_for_shield.clone();
+    let shield_for_tab = move |is_private: bool| -> Rc<RefCell<shield::Shield>> {
+        if is_private {
+            private_runtime_for_events.borrow().as_ref()
+                .map(|runtime| runtime.shield.clone()).unwrap_or_else(|| normal_shield_for_tabs.clone())
+        } else { normal_shield_for_tabs.clone() }
+    };
     let mut loading = std::collections::HashSet::<u32>::new();
     events.run(move |event, target, control_flow| {
         *control_flow = if download_refresh_pending {
@@ -2818,7 +2888,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if preferences.borrow().restore_session { save_session(&data_dir,&tabs,current); }
                 else { let _=fs::remove_file(data_dir.join("session.json")); }
                 save_window_state(&window,&data_dir);
-                windows.clear();*control_flow=ControlFlow::Exit;return;
+                windows.clear();
+                tabs.clear();
+                detached_download_tabs.clear();
+                if let Ok(mut store) = downloads.try_borrow_mut() { store.clear_private_entries(); }
+                if let Some(runtime) = private_runtime_for_cleanup.borrow_mut().take() {
+                    let PrivateRuntime { profile_dir, context, shield: private_shield } = runtime;
+                    drop(private_shield); drop(context);
+                    privacy::remove_private_profile(&private_profile_root_for_cleanup, &profile_dir);
+                }
+                *control_flow=ControlFlow::Exit;return;
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
                 // En Windows una ventana minimizada informa un área cliente de 0×0.
@@ -2955,14 +3034,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             tab.favicon_uri = None;
                             tab.url = url.clone();
                             committed_urls.insert(id,url.clone());
-                            if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); }
+                            if !tab.is_private { if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); } }
                         } else { committed_urls.insert(id,url.clone()); }
                     }
                 }
                 Msg::Title(id, title) => {
                     if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
                         tab.title = if title.trim().is_empty() { "Nueva pestaña".into() } else { title };
-                        if let Ok(mut data) = browser_data.try_borrow_mut() { data.update_history_title(&tab.url, &tab.title); }
+                        if !tab.is_private { if let Ok(mut data) = browser_data.try_borrow_mut() { data.update_history_title(&tab.url, &tab.title); } }
                     }
                 }
                 Msg::Loaded(id, url) => {
@@ -2970,9 +3049,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if url != "about:blank" && !url.starts_with("data:text/html") {
                         committed_urls.insert(id,url.clone());
                         if let Some(tab) = tabs.iter().find(|tab| tab.id == id) {
-                            if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); }
+                            if !tab.is_private { if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); } }
                             if let Some(view) = &tab.view {
-                                if let Ok(shield) = state.try_borrow() {
+                                if let Ok(shield) = shield_for_tab(tab.is_private).try_borrow() {
                                     if let Some(script) = shield.cosmetic_script(&url) {
                                         let _ = view.evaluate_script(&script);
                                         if url.contains("youtube.com/") { let _ = view.evaluate_script(YT_SKIP); }
@@ -2982,10 +3061,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                Msg::Open(url) => {
+                Msg::Open(url, is_private) => {
                     let id = next_id;
                     next_id = next_id.saturating_add(1);
-                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), favicon_uri: None, pinned:false, audio_playing:false, muted:false, view: None, used: 0 });
+                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), favicon_uri: None, pinned:false, audio_playing:false, muted:false, is_private, view: None, used: 0 });
                     current = tabs.len() - 1;
                     panel.clear();
                     update_bounds(&window, &bar, &tabs, current, false);
@@ -3019,7 +3098,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if !allowed { return; }
                     cosmetic_probe_at.insert(id,now);
                     if let Some(tab)=tabs.iter().find(|tab|tab.id==id) {
-                        if let (Some(view),Ok(shield))=(tab.view.as_ref(),state.try_borrow()) {
+                        if let (Some(view),Ok(shield))=(tab.view.as_ref(),shield_for_tab(tab.is_private).try_borrow()) {
                             if let Some(script)=shield.dynamic_cosmetic_script(&tab.url,&payload){let _=view.evaluate_script(&script);}
                         }
                     }
@@ -3111,6 +3190,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Msg::DownloadsPopupReady => {}
                 Msg::Ui(message) => {
+                    if tabs[current].is_private {
+                        let (private_command, private_argument) = message.split_once(' ').unwrap_or((&message, ""));
+                        let blocked = matches!(private_command,
+                            "bookmark-add" | "bookmark-open" | "bookmark-delete" | "bookmark-update"
+                            | "bookmark-import" | "bookmark-export" | "history-open" | "history-delete"
+                            | "history-clear" | "reopen" | "profile-create" | "profile-update"
+                            | "profile-switch" | "profile-logout" | "profile-skip" | "setting"
+                            | "wallpaper-reset" | "clear-data" | "clear-data-options"
+                        ) || (private_command == "panel" &&
+                            matches!(private_argument, "bookmarks" | "history" | "profile" | "settings" | "wa" | "vpn"))
+                          || matches!(private_command, "proton-open" | "proton-position" | "wa-toggle");
+                        if blocked { return; }
+                    }
                     let (command, argument) = message.split_once(' ').unwrap_or((&message, ""));
                     let mut layout_changed = false;
                     let current_url = tabs[current].url.clone();
@@ -3130,7 +3222,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     .with_browser_extensions_enabled(true)
                                     .with_bounds(bounds)
                                     .with_new_window_req_handler(move |url, _features| {
-                                        let _ = popup_open_proxy.send_event(Msg::Open(url));
+                                        let _ = popup_open_proxy.send_event(Msg::Open(url, false));
                                         wry::NewWindowResponse::Deny
                                     })
                                     .with_url(PROTON_POPUP_URL)
@@ -3193,7 +3285,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             } else {
                                 let popup_html = {
                                     let prefs = preferences.borrow();
-                                    let entries = downloads.borrow().snapshot();
+                                    let entries = downloads.borrow().snapshot(tabs[current].is_private);
                                     build_downloads_popup_html(&prefs.theme, &prefs.accent, &entries)
                                 };
                                 let popup_ipc_proxy = downloads_popup_proxy.clone();
@@ -3275,9 +3367,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             let request = serde_json::from_str::<serde_json::Value>(argument).unwrap_or(serde_json::Value::Null);
                             let request_id = request.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0);
                             let query = request.get("query").and_then(serde_json::Value::as_str).unwrap_or("");
-                            let list = browser_data.try_borrow()
-                                .map(|data| data.suggestions_json(query))
-                                .unwrap_or_default();
+                            let list = if tabs[current].is_private { Vec::new() } else {
+                                browser_data.try_borrow().map(|data| data.suggestions_json(query)).unwrap_or_default()
+                            };
                             let payload = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
                             let script = format!("setSuggest({request_id},{payload})");
                             let _ = bar.evaluate_script(&script);
@@ -3459,7 +3551,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                 }
                                 if clear_history { if let Ok(mut data)=browser_data.try_borrow_mut(){data.clear_history();} }
-                                if clear_downloads { if let Ok(mut store)=downloads.try_borrow_mut(){store.clear_finished();} let _=ui_proxy.send_event(Msg::DownloadsChanged); }
+                                if clear_downloads { if let Ok(mut store)=downloads.try_borrow_mut(){store.clear_finished(tabs[current].is_private);} let _=ui_proxy.send_event(Msg::DownloadsChanged); }
                                 let _=bar.evaluate_script("window.showToast?.('Datos seleccionados eliminados','success')");
                             }
                         }
@@ -3493,7 +3585,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         "download-clear" => {
-                            if let Ok(mut store) = downloads.try_borrow_mut() { store.clear_finished(); }
+                            if let Ok(mut store) = downloads.try_borrow_mut() { store.clear_finished(tabs[current].is_private); }
                         }
                         "permission-internal" => {
                             let mut parts = argument.split_whitespace();
@@ -3531,7 +3623,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(view) = tabs[current].view.as_ref() { let _ = view.print(); }
                         }
                         "shield-toggle" => {
-                            if let Ok(mut shield) = state.try_borrow_mut() {
+                            if let Ok(mut shield) = shield_for_tab(tabs[current].is_private).try_borrow_mut() {
                                 shield.toggle_enabled();
                             }
                             if let Some(view) = tabs[current].view.as_ref() {
@@ -3539,7 +3631,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         "site-toggle" => {
-                            if let Ok(mut shield) = state.try_borrow_mut() {
+                            if let Ok(mut shield) = shield_for_tab(tabs[current].is_private).try_borrow_mut() {
                                 shield.toggle_site_exception(&current_url);
                             }
                             if let Some(view) = tabs[current].view.as_ref() {
@@ -3548,17 +3640,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "new" => {
                             let id=next_id;next_id=next_id.saturating_add(1);let home=search_home(&preferences.borrow().search).to_string();
-                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),favicon_uri:None,pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
+                            let is_private=tabs[current].is_private;
+                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),favicon_uri:None,pinned:false,audio_playing:false,muted:false,is_private,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
+                        }
+                        "private-new" => {
+                            let id=next_id;next_id=next_id.saturating_add(1);let home=search_home(&preferences.borrow().search).to_string();
+                            tabs.push(Tab{id,url:home,title:"Nueva pestaña privada".into(),favicon_uri:None,pinned:false,audio_playing:false,muted:false,is_private:true,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
                         }
                         "reopen" => {
-                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,favicon_uri:None,pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
+                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,favicon_uri:None,pinned:false,audio_playing:false,muted:false, is_private: false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
                         }
                         "tab-duplicate" => {
                             if let Ok(source_id)=argument.parse::<u32>() {
                                 if let Some(source)=tabs.iter().find(|tab|tab.id==source_id) {
-                                    let url=source.url.clone();let title=source.title.clone();
+                                    let url=source.url.clone();let title=source.title.clone();let is_private=source.is_private;
                                     let id=next_id;next_id=next_id.saturating_add(1);
-                                    tabs.push(Tab{id,url,title,favicon_uri:None,pinned:false,audio_playing:false,muted:false,view:None,used:0});
+                                    tabs.push(Tab{id,url,title,favicon_uri:None,pinned:false,audio_playing:false,muted:false,is_private,view:None,used:0});
                                     current=tabs.len()-1;panel.clear();layout_changed=true;
                                 }
                             }
@@ -3600,10 +3697,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         if tabs[index].id==keep_id {continue}
                                         let mut removed=tabs.remove(index);
                                         let id=removed.id;
-                                        if let Ok(mut shield)=state.try_borrow_mut(){shield.remove_page(id);}
+                                        if let Ok(mut shield)=shield_for_tab(removed.is_private).try_borrow_mut(){shield.remove_page(id);}
                                         cosmetic_probe_at.remove(&id);committed_urls.remove(&id);
                                         if let Some((find,a,b))=find_sessions.remove(&id){stop_find_session(&find,(a,b));}
-                                        closed_tabs.push((removed.url.clone(),removed.title.clone()));
+                                        if !removed.is_private { closed_tabs.push((removed.url.clone(),removed.title.clone())); }
                                         if downloads.borrow().has_active_for_tab(id) {
                                             if let Some(view)=removed.view.take(){mute_and_pause_media(&view);let _=view.set_visible(false);detached_download_tabs.push((id,view));}
                                         }
@@ -3626,17 +3723,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                         }
-                        "close" if tabs.len() > 1 => {
+                        "close" if tabs.len() > 1 || tabs.get(current).is_some_and(|tab| tab.is_private) => {
                             let id = argument.parse::<u32>().unwrap_or(tabs[current].id);
                             if let Some(index) = tabs.iter().position(|tab| tab.id == id) {
-                                if let Ok(mut shield) = state.try_borrow_mut() {
+                                if let Ok(mut shield) = shield_for_tab(tabs[index].is_private).try_borrow_mut() {
                                     shield.remove_page(id);
                                 }
                                 cosmetic_probe_at.remove(&id);
                                 committed_urls.remove(&id);
                                 if let Some((find,count_token,index_token))=find_sessions.remove(&id){stop_find_session(&find,(count_token,index_token));}
                                 let removed_tab = tabs.remove(index);
-                                closed_tabs.push((removed_tab.url.clone(),removed_tab.title.clone()));
+                                if !removed_tab.is_private { closed_tabs.push((removed_tab.url.clone(),removed_tab.title.clone())); }
                                 if closed_tabs.len()>32{closed_tabs.remove(0);}
                                 if downloads.borrow().has_active_for_tab(id) {
                                     if let Some(view) = removed_tab.view {
@@ -3647,11 +3744,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         detached_download_tabs.push((id, view));
                                     }
                                 }
-                                if index < current {
-                                    current -= 1;
-                                } else if index == current {
-                                    current = current.min(tabs.len() - 1);
-                                }
+                                if tabs.is_empty() {
+                                    let replacement_id = next_id;
+                                    next_id = next_id.saturating_add(1);
+                                    let home = search_home(&preferences.borrow().search).to_string();
+                                    tabs.push(Tab { id: replacement_id, url: home, title: "Nueva pestaña".into(),
+                                        favicon_uri: None, pinned: false, audio_playing: false, muted: false,
+                                        is_private: false, view: None, used: 0 });
+                                    current = 0;
+                                } else if index < current { current -= 1; }
+                                else if index == current { current = current.min(tabs.len() - 1); }
                             }
                         }
                         "wallpaper-reset" => {
@@ -3834,8 +3936,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Cambio de pestaña: se suspende la anterior y se restaura o crea la nueva.
+        let previous_private = tabs.iter().find(|tab| tab.id == previous_id).is_some_and(|tab| tab.is_private);
         let tab_changed = tabs[current].id != previous_id;
-        if tab_changed && panel == "shield" {
+        if tab_changed && (tabs[current].is_private || previous_private) {
+            panel.clear();
+            shield_panel_active.store(false, std::sync::atomic::Ordering::SeqCst);
+        } else if tab_changed && panel == "shield" {
             panel.clear();
             shield_panel_active.store(false, std::sync::atomic::Ordering::SeqCst);
         }
@@ -3865,7 +3971,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     shield::resume(&view.webview());
                 }
                 None => {
-                    tab.view = make_tab(&window, tab.id, &tab.url, body).ok();
+                    tab.view = make_tab(&window, tab.id, &tab.url, tab.is_private, body).ok();
                     if tab.muted { if let Some(view)=tab.view.as_ref(){if let Ok(core)=view.webview().cast::<ICoreWebView2_8>(){let _=unsafe{core.SetIsMuted(true)};}} }
                 }
             }
@@ -3881,13 +3987,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             update_bounds(&window, &bar, &tabs, current, !panel.is_empty());
         }
 
-        let preferences = preferences.borrow();
-        let profiles_snapshot = profiles.borrow().list_json();
-        let shield = state.borrow();
+        detached_download_tabs.retain(|(tab_id, _)| downloads.borrow().has_active_for_tab(*tab_id));
         let current_tab = &tabs[current];
-        let downloads_snapshot = downloads.borrow().snapshot();
-        let bookmarks_snapshot = if panel == "bookmarks" { BrowserData::records_json(&browser_data.borrow().bookmarks) } else { Vec::new() };
-        let history_snapshot = if panel == "history" { BrowserData::records_json(&browser_data.borrow().history) } else { Vec::new() };
+        let has_private_tabs = tabs.iter().any(|tab| tab.is_private);
+        let has_private_downloads = downloads.borrow().has_active_private();
+        if !has_private_tabs && !has_private_downloads {
+            downloads.borrow_mut().clear_private_entries();
+            if let Some(runtime) = private_runtime_for_cleanup.borrow_mut().take() {
+                let PrivateRuntime { profile_dir, context, shield: private_shield } = runtime;
+                drop(private_shield); drop(context);
+                privacy::remove_private_profile(&private_profile_root_for_cleanup, &profile_dir);
+            }
+        }
+        let preferences = preferences.borrow();
+        let profiles_snapshot = if current_tab.is_private { Vec::new() } else { profiles.borrow().list_json() };
+        let active_shield = shield_for_tab(current_tab.is_private);
+        let shield = active_shield.borrow();
+        let downloads_snapshot = downloads.borrow().snapshot(current_tab.is_private);
+        let bookmarks_snapshot = if !current_tab.is_private && panel == "bookmarks" { BrowserData::records_json(&browser_data.borrow().bookmarks) } else { Vec::new() };
+        let history_snapshot = if !current_tab.is_private && panel == "history" { BrowserData::records_json(&browser_data.borrow().history) } else { Vec::new() };
         let data = serde_json::json!({
             "tabs": tabs.iter().map(tab_record).collect::<Vec<_>>(),
             "current": current,
@@ -3900,8 +4018,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "search": &preferences.search,
             "wallpaperSet": preferences.wallpaper_data_url.is_some(),
             "restoreSession": preferences.restore_session,
-            "profileName": &preferences.profile_name,
-            "profileAvatar": data_dir.join("profile-avatar.webp").exists(),
+            "profileName": if current_tab.is_private { "" } else { &preferences.profile_name },
+            "profileAvatar": !current_tab.is_private && data_dir.join("profile-avatar.webp").exists(),
             "profiles": profiles_snapshot,
             "googleOAuthConfigured": option_env!("FORTUNE_GOOGLE_CLIENT_ID").is_some(),
             "customIcon": data_dir.join("custom-icon.rgba").exists(),
@@ -3910,7 +4028,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "bookmarks": bookmarks_snapshot,
             "history": history_snapshot,
         });
-        detached_download_tabs.retain(|(tab_id, _)| downloads.borrow().has_active_for_tab(*tab_id));
         let _ = bar.evaluate_script(&format!("render({data})"));
         if proton_popup_active.load(std::sync::atomic::Ordering::SeqCst) {
             if let Some(view) = proton_popup.as_ref() { raise(view); }
@@ -3950,7 +4067,7 @@ mod stabilization_tests {
             favicon_uri: None,
             pinned: false,
             audio_playing: false,
-            muted: false,
+            muted: false, is_private: false,
             view: None,
             used: id as u64,
         }
@@ -4546,4 +4663,38 @@ mod stabilization_tests {
         );
         assert_eq!(tabs[current].id, 0);
     }
+    #[test]
+    fn private_tabs_are_not_written_to_restore_session() {
+        let dir = temporary_profile_dir("private-session");
+        let normal_first = tab(11);
+        let mut private_tab = tab(12);
+        private_tab.is_private = true;
+        let normal_last = tab(13);
+        save_session(&dir, &[normal_first, private_tab, normal_last], 1);
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("session.json")).unwrap()).unwrap();
+        let saved_tabs = stored["tabs"].as_array().unwrap();
+        assert_eq!(saved_tabs.len(), 2);
+        assert_eq!(saved_tabs[0]["url"], "https://11.example");
+        assert_eq!(saved_tabs[1]["url"], "https://13.example");
+        assert_eq!(stored["current"], 0);
+        let (restored, current) = load_session(&dir);
+        assert_eq!(restored.len(), 2);
+        assert_eq!(current, 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn private_download_rows_are_memory_only_and_profile_scoped() {
+        let dir = temporary_profile_dir("private-download");
+        let mut store = DownloadStore::load(&dir);
+        store.start_with_privacy(12, "https://example.com/private-file.bin".into(), dir.join("private-file.bin"), true);
+        assert!(store.snapshot(false).is_empty());
+        assert_eq!(store.snapshot(true).len(), 1);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&store.history_path).unwrap()).unwrap();
+        assert!(saved.as_array().unwrap().is_empty());
+        let restored = DownloadStore::load(&dir);
+        assert!(restored.entries.is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
 }
