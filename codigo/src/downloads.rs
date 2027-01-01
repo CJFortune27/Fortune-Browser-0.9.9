@@ -67,7 +67,7 @@ fn windows_downloads_directory(fallback: &Path) -> PathBuf {
     fallback.join("Downloads")
 }
 
-#[derive(Clone]
+#[derive(Clone)]
 pub(super) struct DownloadEntry {
     pub(super) is_private: bool,
     pub(super) id: u64,
