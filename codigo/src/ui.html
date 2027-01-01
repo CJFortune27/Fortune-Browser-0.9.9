@@ -703,9 +703,9 @@ function renderDownloads(entries,targetId='downloadList',limit=Infinity){
     const meta=document.createElement('div');meta.className='entry-meta';
     const received=Number(entry.received||0),total=Number(entry.total||0),now=performance.now(),sample=downloadSamples.get(entry.id);
     let speed=0;if(sample&&now>sample.time)speed=Math.max(0,(received-sample.bytes)*1000/(now-sample.time));downloadSamples.set(entry.id,{bytes:received,time:now});
-    const speedLabel=entry.status==='En curso'&&speed>0?' · '+formatBytes(speed)+'/s':'';
-    meta.textContent=((entry.status==='En curso'||entry.status==='Pausada')&&total>0?formatBytes(received)+' / '+formatBytes(total)+' · ':'')+(entry.url||entry.path||'')+speedLabel;meta.title=entry.path||entry.url||'';
+    meta.textContent=((entry.status==='En curso'||entry.status==='Pausada')&&total>0?formatBytes(received)+' / '+formatBytes(total)+' · ':'')+(entry.url||entry.path||'');meta.title=entry.path||entry.url||'';
     main.append(name,meta);
+    if(entry.status==='En curso'&&speed>0){const speedNode=document.createElement('div');speedNode.className='download-speed';speedNode.textContent=formatBytes(speed)+'/s';main.appendChild(speedNode);}
     if(entry.status==='En curso'||entry.status==='Pausada'){const track=document.createElement('div');track.className='progress-track';const fill=document.createElement('div');fill.className='progress-fill';fill.style.width=Math.max(0,Math.min(100,Number(entry.percent||0)))+'%';track.appendChild(fill);main.appendChild(track)}
     row.append(main);
     const status=document.createElement('span');status.className='entry-status'+(entry.status==='Fallida'||entry.status==='Interrumpida'||entry.status==='Cancelada'?' failed':'');status.textContent=(entry.status==='En curso'||entry.status==='Pausada')&&total>0?String(entry.percent||0)+'% · '+entry.status:(entry.status||'');row.append(status);
