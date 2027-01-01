@@ -2299,14 +2299,19 @@ mod stabilization_tests {
     }
 
     #[test]
-    fn closing_download_owner_marks_unavailable_operation_interrupted() {
+    fn closing_download_owner_marks_only_its_download_interrupted() {
         let mut store = test_download_store("tab-close");
         let path = std::env::temp_dir().join("fortune-download-tab-close.bin");
+        let other_path = std::env::temp_dir().join("fortune-download-other-tab.bin");
         store.start(42, "https://example.com/file.bin".into(), path.clone());
+        store.start(43, "https://example.com/other.bin".into(), other_path.clone());
         store.cancel_for_tab(42);
 
         let entry = store.entries.iter().find(|entry| entry.path == path.to_string_lossy().to_string()).unwrap();
+        let other = store.entries.iter().find(|entry| entry.path == other_path.to_string_lossy().to_string()).unwrap();
         assert_eq!(entry.status, "Interrumpida");
+        assert_eq!(other.status, "En curso");
+        assert_eq!(other.tab_id, 43);
         assert!(!store.entries.iter().any(|item| item.status == "En curso" && item.tab_id == 42));
     }
 
