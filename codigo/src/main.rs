@@ -917,13 +917,12 @@ impl DownloadStore {
             entry.tab_id == tab_id && entry.status == "En curso" && !entry.operation_attached && !path.is_empty() && entry.path == path
         });
         exact_path.or_else(|| {
-            // Si WebView2 no devuelve una ruta utilizable, solo se permite
-            // asociar por URL cuando hay una única descarga candidata en esa pestaña.
-            let mut candidates = self.entries.iter().filter(|entry| {
-                entry.tab_id == tab_id && entry.status == "En curso" && !entry.operation_attached && entry.url == url
-            });
-            let candidate = candidates.next()?;
-            if candidates.next().is_none() { Some(candidate) } else { None }
+            // DownloadStarting llega en serie en el hilo COM. Si no hay ruta,
+            // se asigna la siguiente entrada aún no vinculada de esa URL.
+            self.entries.iter().find(|entry| {
+                entry.tab_id == tab_id && entry.status == "En curso"
+                    && !entry.operation_attached && entry.url == url
+            })
         }).map(|entry| entry.id)
     }
 
