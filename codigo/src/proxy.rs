@@ -46,6 +46,7 @@ impl Drop for Slot {
 }
 
 /// Cambia la ruta y corta lo abierto para que nada siga por la anterior.
+#[cfg(test)]
 pub fn route(port: u16) {
     let drained: Vec<TcpStream> = {
         let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -93,7 +94,9 @@ fn serve(mut client: TcpStream) -> Option<()> {
     let _ = client.set_nodelay(true);
     let _client = track(&client, via)?;
     // Una conexión que no manda su petición no retiene un hueco para siempre.
-    client.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
+    client
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .ok()?;
     let mut head = Vec::new();
     let mut buf = [0u8; 4096];
     let end = loop {

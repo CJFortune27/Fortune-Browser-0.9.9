@@ -1,3 +1,10 @@
+FORTUNE BROWSER — PROJECT LICENSE
+----------------------------------
+The original Fortune Browser source code is licensed under Apache License
+2.0; see the root LICENSE file. This project-level license does not replace,
+relicense, or override the separate licenses of bundled third-party code,
+extensions, filter lists, libraries, or assets identified below.
+
 THIRD-PARTY NOTICES
 ====================
 
@@ -26,3 +33,8 @@ LICENSES/CC-BY-SA-3.0.txt. Attribution: "The EasyList authors".
 
 The filter subscriptions are maintained independently by their respective
 authors and may be updated separately from Fortune Browser.
+
+
+Bundled AdBlock resources:
+- `lists/brave-resources.json` is sourced from brave/adblock-rust 0.14.0 (MPL-2.0), source commit e164df59a751c48e598aad5dd55f31dc5235c144.
+- It contains packaged redirect resources and JavaScript scriptlet resources loaded once into the shared adblock engine.

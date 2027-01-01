@@ -2,6 +2,7 @@
 name = "fortune-browser"
 version = "0.9.9"
 edition = "2021"
+license = "Apache-2.0"
 [dependencies]
 adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "single-thread"] }
 wry = "0.58"

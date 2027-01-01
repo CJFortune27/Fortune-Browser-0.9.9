@@ -3,13 +3,13 @@ name: Build Fortune Browser for Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, release/1.0.0-prep]
     tags: ['v*']
   pull_request:
     branches: [main, master]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fortune-windows-${{ github.ref }}
@@ -77,17 +77,17 @@ jobs:
         with:
           workspaces: codigo -> target
 
-      - name: Format Rust sources
+      - name: Check Rust formatting
         working-directory: codigo
-        run: cargo fmt --all
+        run: cargo fmt --all -- --check
 
       - name: Test platform-independent host modules
         working-directory: codigo/host-tests
         run: cargo test --locked
 
-      - name: Run Clippy
+      - name: Run Clippy with warnings denied
         working-directory: codigo
-        run: cargo clippy --all-targets --locked
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Test Windows application
         working-directory: codigo
@@ -97,10 +97,22 @@ jobs:
         working-directory: codigo
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $iscc = Join-Path $programFilesX86 'Inno Setup 6/ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar Inno Setup.' }
+          }
+          if (-not (Test-Path $iscc)) { throw "No se encontró ISCC.exe: $iscc" }
+          "INNO_SETUP_COMPILER=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Assemble portable package
         shell: pwsh
         run: |
-          $package = Join-Path $PWD 'FortuneBrowser-win64'
+          $package = Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-win64'
           if (Test-Path $package) { Remove-Item $package -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $package | Out-Null
 
@@ -117,35 +129,125 @@ jobs:
           Copy-Item 'wa' $package -Recurse
           Copy-Item 'lists' $package -Recurse
           if (Test-Path 'LEEME.txt') { Copy-Item 'LEEME.txt' $package }
+          if (Test-Path 'CHANGELOG.md') { Copy-Item 'CHANGELOG.md' $package }
+          Copy-Item 'LICENSE' $package
           Copy-Item 'THIRD-PARTY-NOTICES.txt' $package
           Copy-Item 'LICENSES' $package -Recurse
 
-          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
+          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','LICENSE','CHANGELOG.md','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
             if (-not (Test-Path (Join-Path $package $required))) { throw "Falta recurso obligatorio: $required" }
           }
-          Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-Windows-x64.zip' -Force
+          Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-1.0.0-Preview-Windows-x64.zip' -Force
+
+      - name: Build per-user installer
+        shell: pwsh
+        run: |
+          $env:FORTUNE_PACKAGE_DIR = Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-win64'
+          $env:FORTUNE_OUTPUT_DIR = $PWD.Path
+          & $env:INNO_SETUP_COMPILER 'installer.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la creación del instalador Inno Setup.' }
+          $setup = 'FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe'
+          if (-not (Test-Path $setup)) { throw 'No se generó el instalador esperado.' }
+          if ((Get-Item $setup).Length -lt 1MB) { throw 'El instalador parece incompleto.' }
+
+      - name: Smoke-test per-user install, upgrade and data preservation
+        shell: pwsh
+        run: |
+          $setup = Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe'
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs/Fortune Browser'
+          $profileDir = Join-Path $env:LOCALAPPDATA 'Fortune'
+          $marker = Join-Path $profileDir 'installer-data-preservation-probe.txt'
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+
+          if (Test-Path $marker) { throw "El marcador de prueba ya existe: $marker" }
+          New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+          Set-Content -Path $marker -Value 'Fortune user data must survive install, upgrade and uninstall.'
+
+          try {
+            $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Falló la primera instalación: $($install.ExitCode)" }
+
+            $required = @(
+              'FortuneBrowser.exe',
+              'WebView2Loader.dll',
+              'extensions/proton/manifest.json',
+              'wa/wa.js',
+              'lists/easylist.txt'
+            )
+            foreach ($relative in $required) {
+              $installedPath = Join-Path $appDir $relative
+              if (-not (Test-Path $installedPath)) { throw "Falta un archivo instalado: $installedPath" }
+            }
+            if (-not (Test-Path $marker)) { throw 'La instalación inicial modificó los datos de usuario.' }
+
+            $upgrade = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            if ($upgrade.ExitCode -ne 0) { throw "Falló la actualización sobre la instalación existente: $($upgrade.ExitCode)" }
+            if (-not (Test-Path $marker)) { throw 'La actualización eliminó los datos de usuario.' }
+
+            $uninstaller = Get-ChildItem -Path $appDir -Filter 'unins*.exe' -File | Select-Object -First 1
+            if (-not $uninstaller) { throw 'No se encontró el desinstalador de Inno Setup.' }
+            $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList $arguments -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "Falló la desinstalación: $($uninstall.ExitCode)" }
+            if (Test-Path $appDir) { throw 'La carpeta del programa continuó presente tras desinstalar.' }
+            if (-not (Test-Path $marker)) { throw 'La desinstalación eliminó datos de usuario que debía conservar.' }
+
+            Write-Host 'Instalación, actualización y desinstalación verificadas; los datos de usuario sobrevivieron.'
+          }
+          finally {
+            if (Test-Path $marker) { Remove-Item $marker -Force }
+          }
+
+      - name: Optional Authenticode signing
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERTIFICATE_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD)) {
+            Write-Host 'No hay certificado Authenticode configurado; los artefactos quedarán sin firma digital.'
+            exit 0
+          }
+
+          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $kits = Join-Path $programFilesX86 'Windows Kits/10/bin'
+          $signtool = Get-ChildItem -Path $kits -Filter signtool.exe -Recurse -ErrorAction Stop |
+            Where-Object { $_.Directory.Name -eq 'x64' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'No se encontró SignTool del Windows SDK.' }
+
+          $certificatePath = Join-Path $env:RUNNER_TEMP 'fortune-signing-certificate.pfx'
+          try {
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
+            $targets = @(
+              (Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-win64/FortuneBrowser.exe'),
+              (Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe')
+            )
+            foreach ($target in $targets) {
+              & $signtool.FullName sign /fd SHA256 /f $certificatePath /p $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $target
+              if ($LASTEXITCODE -ne 0) { throw "Falló Authenticode para $target" }
+              & $signtool.FullName verify /pa /v $target
+              if ($LASTEXITCODE -ne 0) { throw "No se pudo verificar la firma de $target" }
+            }
+            Compress-Archive -Path (Join-Path $PWD 'FortuneBrowser-1.0.0-Preview-win64/*') -DestinationPath 'FortuneBrowser-1.0.0-Preview-Windows-x64.zip' -Force
+          }
+          finally {
+            if (Test-Path $certificatePath) { Remove-Item $certificatePath -Force }
+          }
 
       - name: Upload portable Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: FortuneBrowser-0.9.9-Windows-x64
-          path: FortuneBrowser-Windows-x64.zip
+          name: FortuneBrowser-1.0.0-Preview-Windows-x64
+          path: FortuneBrowser-1.0.0-Preview-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
 
-      # La rama main mantiene una Release permanente para descargar el ZIP.
-      - name: Publish Fortune Browser 0.9.9 release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          $tag = 'v0.9.9'
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag FortuneBrowser-Windows-x64.zip --clobber
-          } else {
-            gh release create $tag FortuneBrowser-Windows-x64.zip --title 'Fortune Browser 0.9.9' --notes 'Portable Windows x64 build for Fortune Browser 0.9.9.' --target $env:GITHUB_SHA --latest
-          }
-          if ($LASTEXITCODE -ne 0) { throw 'No se pudo publicar el ZIP en GitHub Releases.' }
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FortuneBrowser-1.0.0-Preview-Windows-x64-Setup
+          path: FortuneBrowser-1.0.0-Preview-Windows-x64-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
