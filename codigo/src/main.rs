@@ -25,8 +25,9 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
     ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
-    FindStartCompletedHandler, HistoryChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
-    SetPermissionStateCompletedHandler, SourceChangedEventHandler, StateChangedEventHandler,
+    FaviconChangedEventHandler, FindStartCompletedHandler, HistoryChangedEventHandler,
+    Microsoft::Web::WebView2::Win32::*, SetPermissionStateCompletedHandler, SourceChangedEventHandler,
+    StateChangedEventHandler,
 };
 use windows_core::{Interface, BOOL, PCWSTR, PWSTR};
 use wry::{
@@ -741,6 +742,18 @@ fn is_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn safe_favicon_uri(value: &str) -> Option<String> {
+    let parsed = Url::parse(value.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
 fn is_allowed_wallpaper(value: &str) -> bool {
     value.starts_with("data:image/png;base64,")
         || value.starts_with("data:image/jpeg;base64,")
@@ -806,6 +819,7 @@ struct Tab {
     id: u32,
     url: String,
     title: String,
+    favicon_uri: Option<String>,
     pinned: bool,
     audio_playing: bool,
     muted: bool,
@@ -887,6 +901,7 @@ enum Msg {
     FiltersUpdated,
     FindCount(u32, i32, i32),
     AudioState(u32, bool),
+    FaviconChanged(u32, Option<String>),
 }
 
 fn set_site_permission(
@@ -2176,6 +2191,7 @@ fn tab_record(tab: &Tab) -> serde_json::Value {
     serde_json::json!({
         "id": tab.id,
         "title": &tab.title,
+        "favicon": &tab.favicon_uri,
         "url": &tab.url,
         "pinned": tab.pinned,
         "audioPlaying": tab.audio_playing,
@@ -2648,7 +2664,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 _ => ("text/html; charset=utf-8", include_bytes!("ui.html").to_vec()),
             };
             wry::http::Response::builder().header("Content-Type", kind)
-                .header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:")
+                .header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:")
                 .body(std::borrow::Cow::from(body)).unwrap()
         })
         .with_url("fortune://localhost/")
@@ -2846,6 +2862,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = unsafe { core.add_IsDocumentPlayingAudioChanged(&handler, &mut token) };
             }
         }
+        {
+            // WebView2 informa la URL del favicon a través de ICoreWebView2_15.
+            // Solo se exponen recursos HTTP(S) seguros al HTML de la barra.
+            let favicon_proxy = proxy.clone();
+            let handler = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    let core = sender.cast::<ICoreWebView2_15>()?;
+                    let mut raw_uri = PWSTR::null();
+                    unsafe { core.FaviconUri(&mut raw_uri)?; }
+                    let raw_uri = webview2_com::take_pwstr(raw_uri);
+                    let favicon = safe_favicon_uri(&raw_uri);
+                    let _ = favicon_proxy.send_event(Msg::FaviconChanged(id, favicon));
+                }
+                Ok(())
+            }));
+            if let Ok(core) = page.webview().cast::<ICoreWebView2_15>() {
+                let mut token = 0i64;
+                let _ = unsafe { core.add_FaviconChanged(&handler, &mut token) };
+            }
+        }
         unsafe {
             let failure_proxy = proxy.clone();
             let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, _| {
@@ -2885,6 +2921,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             id: 0,
             url: home.clone(),
             title: "Nueva pestaña".into(),
+            favicon_uri: None,
             pinned: false,
             audio_playing: false,
             muted: false,
@@ -2900,6 +2937,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 id: i as u32,
                 url,
                 title,
+                favicon_uri: None,
                 pinned,
                 audio_playing: false,
                 muted,
@@ -3090,6 +3128,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::Url(id, url) => {
                     loading.insert(id);
                     if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
+                        if tab.url != url {
+                            tab.favicon_uri = None;
+                        }
                         tab.url = url;
                     }
                 }
@@ -3103,6 +3144,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let url=if source=="about:blank"||source.starts_with("data:text/html") { NEW_TAB_URL.to_string() } else { source };
                     if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
                         if tab.url != url {
+                            tab.favicon_uri = None;
                             tab.url = url.clone();
                             committed_urls.insert(id,url.clone());
                             if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); }
@@ -3135,7 +3177,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::Open(url) => {
                     let id = next_id;
                     next_id = next_id.saturating_add(1);
-                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), pinned:false, audio_playing:false, muted:false, view: None, used: 0 });
+                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), favicon_uri: None, pinned:false, audio_playing:false, muted:false, view: None, used: 0 });
                     current = tabs.len() - 1;
                     panel.clear();
                     update_bounds(&window, &bar, &tabs, current, false);
@@ -3153,6 +3195,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::AudioState(id,playing) => {
                     if let Some(tab)=tabs.iter_mut().find(|tab|tab.id==id){tab.audio_playing=playing;}
                     count_refresh_pending=true;
+                }
+                Msg::FaviconChanged(id, favicon_uri) => {
+                    if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
+                        tab.favicon_uri = favicon_uri;
+                    }
                 }
                 Msg::FiltersUpdated => {
                     if let Ok(mut current)=state.try_borrow_mut(){*current=shield::Shield::load(&data_dir);}
@@ -3693,17 +3740,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "new" => {
                             let id=next_id;next_id=next_id.saturating_add(1);let home=search_home(&preferences.borrow().search).to_string();
-                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
+                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),favicon_uri:None,pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
                         }
                         "reopen" => {
-                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
+                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,favicon_uri:None,pinned:false,audio_playing:false,muted:false,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
                         }
                         "tab-duplicate" => {
                             if let Ok(source_id)=argument.parse::<u32>() {
                                 if let Some(source)=tabs.iter().find(|tab|tab.id==source_id) {
                                     let url=source.url.clone();let title=source.title.clone();
                                     let id=next_id;next_id=next_id.saturating_add(1);
-                                    tabs.push(Tab{id,url,title,pinned:false,audio_playing:false,muted:false,view:None,used:0});
+                                    tabs.push(Tab{id,url,title,favicon_uri:None,pinned:false,audio_playing:false,muted:false,view:None,used:0});
                                     current=tabs.len()-1;panel.clear();layout_changed=true;
                                 }
                             }
@@ -4092,6 +4139,7 @@ mod stabilization_tests {
             id,
             url: format!("https://{id}.example"),
             title: format!("Tab {id}"),
+            favicon_uri: None,
             pinned: false,
             audio_playing: false,
             muted: false,

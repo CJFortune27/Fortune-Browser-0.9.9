@@ -14,6 +14,7 @@ button{cursor:pointer;transition:opacity .15s ease,transform .15s cubic-bezier(.
 .tab{position:relative;transition:opacity .15s ease,transform .15s ease}
 .tab:not(.active):hover{transform:translateY(-1px);border-color:color-mix(in srgb,var(--accent2) 48%,var(--line))}
 .tab.enter{animation:tab-settle .18s cubic-bezier(.2,.75,.25,1)}
+.tab-favicon{width:16px;height:16px;flex:0 0 16px;object-fit:contain;border-radius:3px;pointer-events:none}.tab-favicon[hidden]{display:none}
 .tab-close[hidden]{display:none}
 .panel:not(.hidden){animation:panel-settle .17s cubic-bezier(.2,.75,.25,1)}
 #address{transition:opacity .15s ease,transform .15s ease}
@@ -776,6 +777,7 @@ function renderTabs(items,current){
     let c=chips.get(tab.id);
     if(!c){
       const chip=document.createElement('div');chip.draggable=false;chip.setAttribute('role','presentation');
+      const favicon=document.createElement('img');favicon.className='tab-favicon';favicon.alt='';favicon.hidden=true;favicon.loading='lazy';favicon.decoding='async';favicon.referrerPolicy='no-referrer';favicon.draggable=false;favicon.addEventListener('error',()=>{favicon.hidden=true;favicon.removeAttribute('src');favicon.dataset.src=''});
       const title=makeButton('',null,'tab-title'),audio=makeButton('♪',null,'tab-audio'),close=makeButton('×',null,'tab-close');close.title='Cerrar pestaña';title.draggable=false;audio.draggable=false;close.draggable=false;
       audio.title='Silenciar pestaña';audio.setAttribute('aria-label','Silenciar pestaña');
       audio.onclick=e=>{e.stopPropagation();s('tab-mute',String(tab.id));};
@@ -787,7 +789,7 @@ function renderTabs(items,current){
       chip.addEventListener('lostpointercapture',event=>{if(tabPointerDrag&&event.pointerId===tabPointerDrag.pointerId)clearTabDragState()});
       chip.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();s('close',String(tab.id));}});
       chip.addEventListener('contextmenu',event=>{event.preventDefault();showTabContextMenu(event,Number(chip.dataset.tabId),chip.dataset.pinned==='true',chip.dataset.muted==='true');});
-      chip.append(title,audio,close);c={chip,title,audio,close};chips.set(tab.id,c);
+      chip.append(favicon,title,audio,close);c={chip,favicon,title,audio,close};chips.set(tab.id,c);
       chip.classList.add('tab','enter');chip.addEventListener('animationend',()=>chip.classList.remove('enter'),{once:true});
     }
     c.chip.dataset.tabId=String(tab.id);
@@ -795,6 +797,8 @@ function renderTabs(items,current){
     c.chip.dataset.muted=tab.muted?'true':'false';
     c.chip.classList.add('tab');c.chip.classList.toggle('active',index===current);
     c.chip.classList.toggle('pinned',!!tab.pinned);
+    const faviconUrl=typeof tab.favicon==='string'&&/^https?:\/\//i.test(tab.favicon)?tab.favicon:'';
+    if(c.favicon.dataset.src!==faviconUrl){c.favicon.dataset.src=faviconUrl;c.favicon.hidden=!faviconUrl;if(faviconUrl)c.favicon.src=faviconUrl;else c.favicon.removeAttribute('src')}
     c.title.setAttribute('aria-label','Cambiar a '+(tab.title||'Nueva pestaña'));
     c.title.onclick=()=>{if(Date.now()<ignoreTabClickUntil)return;s('tab',String(index))};
     const title=tab.title||'Nueva pestaña';
