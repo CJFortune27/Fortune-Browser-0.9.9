@@ -1296,7 +1296,11 @@ fn build_downloads_popup_html(theme: &str, accent: &str, downloads: &[serde_json
         "theme": theme,
         "accent": accent,
         "downloads": downloads,
-    }).to_string();
+    }).to_string()
+        // El JSON se inserta en un <script>; neutraliza cierres de etiqueta en nombres/rutas.
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
     include_str!("downloads_popup.html")
         .replace("/*__THEME_JS__*/", include_str!("theme.js"))
         .replace("__POPUP_CONFIG__", &config)
