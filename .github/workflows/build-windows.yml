@@ -164,8 +164,8 @@ jobs:
           Set-Content -Path $marker -Value 'Fortune user data must survive install, upgrade and uninstall.'
 
           try {
-            & $setup @arguments
-            if ($LASTEXITCODE -ne 0) { throw "Falló la primera instalación: $LASTEXITCODE" }
+            $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Falló la primera instalación: $($install.ExitCode)" }
 
             $required = @(
               'FortuneBrowser.exe',
@@ -180,8 +180,8 @@ jobs:
             }
             if (-not (Test-Path $marker)) { throw 'La instalación inicial modificó los datos de usuario.' }
 
-            & $setup @arguments
-            if ($LASTEXITCODE -ne 0) { throw "Falló la actualización sobre la instalación existente: $LASTEXITCODE" }
+            $upgrade = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            if ($upgrade.ExitCode -ne 0) { throw "Falló la actualización sobre la instalación existente: $($upgrade.ExitCode)" }
             if (-not (Test-Path $marker)) { throw 'La actualización eliminó los datos de usuario.' }
 
             $uninstaller = Get-ChildItem -Path $appDir -Filter 'unins*.exe' -File | Select-Object -First 1
