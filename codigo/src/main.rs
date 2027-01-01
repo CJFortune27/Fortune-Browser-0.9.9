@@ -601,6 +601,7 @@ enum Msg {
     DownloadStateChanged(u64, String, Option<PathBuf>, u64, u64, bool),
     DownloadProgress(u64, u64, u64),
     DownloadToast(String, bool),
+    DownloadStarted(u32),
     PermissionResult(String),
     ProcessFailed(u32),
     CosmeticProbe(u32, String),
@@ -1248,7 +1249,7 @@ fn attach_source_tracking(view: &WebView, tab_id: u32, proxy: tao::event_loop::E
                     let mut source = PWSTR::null();
                     sender.Source(&mut source)?;
                     let url = unsafe { webview2_com::take_pwstr(source) };
-                    if !url.is_empty() && url != "about:blank" {
+                    if !url.is_empty() {
                         let _ = source_proxy.send_event(Msg::SourceUrl(tab_id, url));
                     }
                 }
@@ -1263,7 +1264,7 @@ fn attach_source_tracking(view: &WebView, tab_id: u32, proxy: tao::event_loop::E
                     let mut source = PWSTR::null();
                     sender.Source(&mut source)?;
                     let url = unsafe { webview2_com::take_pwstr(source) };
-                    if !url.is_empty() && url != "about:blank" {
+                    if !url.is_empty() {
                         let _ = history_proxy.send_event(Msg::SourceUrl(tab_id, url));
                     }
                 }
@@ -1628,6 +1629,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = p_title.send_event(Msg::Title(id, title));
             })
             .with_download_started_handler(move |url, path| {
+                let _ = p_download_start.send_event(Msg::DownloadStarted(id));
                 let destination = download_store_start.borrow().destination(&url, path);
                 *path = destination.clone();
                 download_store_start.borrow_mut().start(id, url, destination.clone());
@@ -1693,6 +1695,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut current=restored.1.min(tabs.len().saturating_sub(1));
     let mut next_id=tabs.iter().map(|t|t.id).max().unwrap_or(0).saturating_add(1);
     let mut clock=0u64;
+    let mut committed_urls: HashMap<u32,String>=tabs.iter().map(|tab|(tab.id,tab.url.clone())).collect();
     let active_url=tabs[current].url.clone();let active_id=tabs[current].id;
     tabs[current].view=Some(make_tab(&window,active_id,&active_url,body)?);
     let mut detached_download_tabs:Vec<(u32,WebView)>=Vec::new();
@@ -1831,14 +1834,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         tab.url = url;
                     }
                 }
-                Msg::SourceUrl(id, url) => {
+                Msg::DownloadStarted(id) => {
+                    loading.remove(&id);
+                    if let Some(tab) = tabs.iter_mut().find(|tab|tab.id==id) {
+                        if let Some(url)=committed_urls.get(&id) { tab.url=url.clone(); }
+                    }
+                }
+                Msg::SourceUrl(id, source) => {
+                    let url=if source=="about:blank"||source.starts_with("data:text/html") { NEW_TAB_URL.to_string() } else { source };
                     if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) {
                         if tab.url != url {
                             tab.url = url.clone();
-                            if let Ok(mut data) = browser_data.try_borrow_mut() {
-                                data.visit(&url, &tab.title);
-                            }
-                        }
+                            committed_urls.insert(id,url.clone());
+                            if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); }
+                        } else { committed_urls.insert(id,url.clone()); }
                     }
                 }
                 Msg::Title(id, title) => {
@@ -1849,7 +1858,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Msg::Loaded(id, url) => {
                     loading.remove(&id);
-                    if url != "about:blank" {
+                    if url != "about:blank" && !url.starts_with("data:text/html") {
+                        committed_urls.insert(id,url.clone());
                         if let Some(tab) = tabs.iter().find(|tab| tab.id == id) {
                             if let Ok(mut data) = browser_data.try_borrow_mut() { data.visit(&url, &tab.title); }
                             if let Some(view) = &tab.view {
@@ -2897,6 +2907,36 @@ mod stabilization_tests {
             ),
             Some("Pausada")
         );
+    }
+
+
+    #[test]
+    fn browser_shortcuts_cover_page_navigation_and_tabs() {
+        assert_eq!(browser_shortcut_command(0x54,true,false).as_deref(),Some("new"));
+        assert_eq!(browser_shortcut_command(0x57,true,false).as_deref(),Some("close"));
+        assert_eq!(browser_shortcut_command(0x4C,true,false).as_deref(),Some("focus-address"));
+        assert_eq!(browser_shortcut_command(0x44,true,false).as_deref(),Some("bookmark-add"));
+        assert_eq!(browser_shortcut_command(0x4A,true,false).as_deref(),Some("panel downloads"));
+        assert_eq!(browser_shortcut_command(0x09,true,false).as_deref(),Some("tab-next"));
+        assert_eq!(browser_shortcut_command(0x09,true,true).as_deref(),Some("tab-prev"));
+        assert_eq!(browser_shortcut_command(0x54,true,true).as_deref(),Some("reopen"));
+        assert_eq!(browser_shortcut_command(0x39,true,false).as_deref(),Some("tab-index 9"));
+        assert_eq!(browser_shortcut_command(0x75,false,false).as_deref(),Some("focus-address"));
+        assert_eq!(browser_shortcut_command(0x75,true,false),None);
+        assert_eq!(browser_shortcut_command(0x54,false,false),None);
+    }
+
+    #[test]
+    fn session_restore_rejects_non_web_urls_and_limits_tab_count() {
+        let dir=temporary_profile_dir("session");
+        let tabs=(0..80).map(|index|serde_json::json!({"url":format!("https://example.com/{index}"),"title":format!("Tab {index}")})).chain([serde_json::json!({"url":"file:///C:/private.txt","title":"Local"})]).collect::<Vec<_>>();
+        fs::write(dir.join("session.json"),serde_json::to_vec(&serde_json::json!({"current":999,"tabs":tabs})).unwrap()).unwrap();
+        let (restored,current)=load_session(&dir);
+        assert_eq!(restored.len(),64);
+        assert_eq!(current,63);
+        assert_eq!(restored[0].0,"https://example.com/0");
+        assert_eq!(load_session(&temporary_profile_dir("missing")).0.len(),0);
+        let _=fs::remove_dir_all(dir);
     }
 
     #[test]
