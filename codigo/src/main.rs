@@ -1120,17 +1120,23 @@ fn attach_source_tracking(view: &WebView, tab_id: u32, proxy: tao::event_loop::E
     }
 }
 
+fn is_localhost_address(value: &str) -> bool {
+    // Comprueba la autoridad completa, no solo el texto anterior a un puerto:
+    // localhost/ruta y 127.0.0.1/ruta también deben ser direcciones locales.
+    let authority = value.split(['/', '?', '#']).next().unwrap_or(value);
+    authority == "localhost"
+        || authority.starts_with("localhost:")
+        || authority == "127.0.0.1"
+        || authority.starts_with("127.0.0.1:")
+}
+
 fn to_url(input: &str, prefs: &Preferences) -> String {
     let value = input.trim();
     if value.starts_with("http://") || value.starts_with("https://") {
         value.to_string()
     } else if value.starts_with("about:") {
         value.to_string()
-    } else if value == "localhost"
-        || value.starts_with("localhost:")
-        || value == "127.0.0.1"
-        || value.starts_with("127.0.0.1:")
-    {
+    } else if is_localhost_address(value) {
         format!("http://{value}")
     } else if !value.chars().any(char::is_whitespace) && value.contains('.') {
         format!("https://{value}")
@@ -2186,11 +2192,17 @@ mod stabilization_tests {
     }
 
     #[test]
-    fn localhost_addresses_use_http_instead_of_search_or_https() {
+    fn localhost_addresses_and_paths_use_http_instead_of_search_or_https() {
         let prefs = Preferences::default();
         assert_eq!(to_url("localhost", &prefs), "http://localhost");
         assert_eq!(to_url("localhost:3000", &prefs), "http://localhost:3000");
+        assert_eq!(to_url("localhost/ruta", &prefs), "http://localhost/ruta");
+        assert_eq!(to_url("localhost:3000/ruta", &prefs), "http://localhost:3000/ruta");
+        assert_eq!(to_url("127.0.0.1", &prefs), "http://127.0.0.1");
         assert_eq!(to_url("127.0.0.1:8080", &prefs), "http://127.0.0.1:8080");
+        assert_eq!(to_url("127.0.0.1/ruta", &prefs), "http://127.0.0.1/ruta");
+        assert_eq!(to_url("127.0.0.1:8080/ruta", &prefs), "http://127.0.0.1:8080/ruta");
+        assert_eq!(to_url("localhost.example/ruta", &prefs), "https://localhost.example/ruta");
     }
 
     #[test]
