@@ -276,7 +276,8 @@ fn popup_position(
     let right =
         (monitor_position.x as i64 + monitor_size.width as i64 - popup_size.width as i64 - MARGIN)
             .max(left);
-    let bottom = (monitor_position.y as i64 + monitor_size.height as i64 - popup_size.height as i64
+    let bottom = (monitor_position.y as i64 + monitor_size.height as i64
+        - popup_size.height as i64
         - BOTTOM_MARGIN)
         .max(top);
     PhysicalPosition::new(
