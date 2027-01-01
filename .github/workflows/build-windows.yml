@@ -9,7 +9,7 @@ on:
     branches: [main, master]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fortune-windows-${{ github.ref }}
@@ -126,8 +126,6 @@ jobs:
             if (-not (Test-Path (Join-Path $package $required))) { throw "Falta recurso obligatorio: $required" }
           }
           Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-1.0.0-Preview-Windows-x64.zip' -Force
-          # Alias compatible con la publicación estable 0.9.9 que usa el mismo workflow en main.
-          Copy-Item 'FortuneBrowser-1.0.0-Preview-Windows-x64.zip' 'FortuneBrowser-Windows-x64.zip' -Force
 
       - name: Upload portable Windows package
         uses: actions/upload-artifact@v4
@@ -137,19 +135,3 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # La rama main mantiene una Release permanente para descargar el ZIP.
-      - name: Publish Fortune Browser 0.9.9 release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          $tag = 'v0.9.9'
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag FortuneBrowser-Windows-x64.zip --clobber
-          } else {
-            gh release create $tag FortuneBrowser-Windows-x64.zip --title 'Fortune Browser 0.9.9' --notes 'Portable Windows x64 build for Fortune Browser 0.9.9.' --target $env:GITHUB_SHA --latest
-          }
-          if ($LASTEXITCODE -ne 0) { throw 'No se pudo publicar el ZIP en GitHub Releases.' }
