@@ -871,7 +871,7 @@ impl DownloadStore {
             entry.status = status.to_string();
             entry.received_bytes = received;
             entry.total_bytes = total;
-            entry.can_resume = can_resume || status == "Pausada";
+            entry.can_resume = status == "Pausada" || (status == "Interrumpida" && can_resume);
             if status == "Completada" && total > 0 { entry.received_bytes = total; }
             if status == "En curso" { entry.can_resume = false; }
             if !should_retain_download_operation(status, entry.can_resume) { self.operations.remove(&id); }
@@ -1052,7 +1052,7 @@ fn attach_download_progress(
                     }
                     let path = unsafe { webview2_com::take_pwstr(path) };
                     let path = if path.is_empty() { None } else { Some(PathBuf::from(path)) };
-                    let can_resume = status == "Pausada" || can_resume.as_bool();
+                    let can_resume = status == "Pausada" || (status == "Interrumpida" && can_resume.as_bool());
                     let _ = state_proxy.send_event(Msg::DownloadStateChanged(
                         download_id, status.to_string(), path,
                         received.max(0) as u64, total.max(0) as u64, can_resume
