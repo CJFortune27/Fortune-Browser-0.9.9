@@ -2404,8 +2404,9 @@ mod stabilization_tests {
         let url = "https://example.com/archive.zip";
         let cancelled_path = std::env::temp_dir().join("fortune-download-cancelled.zip");
         let active_path = std::env::temp_dir().join("fortune-download-still-active.zip");
-        store.start(7, url.into(), cancelled_path.clone());
+        // La segunda descarga se inicia última y ocupa la siguiente operación pendiente.
         store.start(7, url.into(), active_path.clone());
+        store.start(7, url.into(), cancelled_path.clone());
 
         // Simula dos DownloadStarting con la misma URL y sin ruta disponible:
         // cada operación recibe un download_id interno distinto.
