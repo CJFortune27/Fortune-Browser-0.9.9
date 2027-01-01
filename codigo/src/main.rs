@@ -1928,7 +1928,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let home = search_home(&preferences.borrow().search).to_string();
     let restored = if preferences.borrow().restore_session { load_session(&data_dir) } else { (Vec::new(),0) };
     let mut tabs = if restored.0.is_empty() {
-        vec![Tab{id:0,url:home.clone(),title:"Nueva pestaña".into(),view:None,used:0}]
+        vec![Tab{id:0,url:home.clone(),title:"Nueva pestaña".into(),pinned:false,view:None,used:0}]
     } else {
         restored.0.into_iter().enumerate().map(|(i,(url,title,pinned))|Tab{id:i as u32,url,title,pinned,view:None,used:0}).collect::<Vec<_>>()
     };
@@ -2127,7 +2127,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::Open(url) => {
                     let id = next_id;
                     next_id = next_id.saturating_add(1);
-                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), view: None, used: 0 });
+                    tabs.push(Tab { id, url, title: "Nueva pestaña".into(), pinned:false, view: None, used: 0 });
                     current = tabs.len() - 1;
                     panel.clear();
                     update_bounds(&window, &bar, &tabs, current, false);
@@ -2702,8 +2702,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "tab-pin" => {
                             if let Ok(id)=argument.parse::<u32>() {
-                                if let Some(tab)=tabs.iter_mut().find(|tab|tab.id==id) {
-                                    tab.pinned=!tab.pinned;
+                                if let Some(index)=tabs.iter().position(|tab|tab.id==id) {
+                                    let active_id=tabs.get(current).map(|tab|tab.id);
+                                    let mut moved=tabs.remove(index);
+                                    moved.pinned=!moved.pinned;
+                                    let insert_at=if moved.pinned {
+                                        tabs.iter().position(|tab|!tab.pinned).unwrap_or(tabs.len())
+                                    } else {
+                                        tabs.iter().rposition(|tab|tab.pinned).map_or(0,|index|index+1)
+                                    };
+                                    tabs.insert(insert_at,moved);
+                                    current=active_id.and_then(|active|tabs.iter().position(|tab|tab.id==active)).unwrap_or(0);
                                     panel.clear();layout_changed=true;
                                 }
                             }

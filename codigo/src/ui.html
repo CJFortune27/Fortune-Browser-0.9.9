@@ -779,11 +779,12 @@ function renderTabs(items,current){
       chip.addEventListener('pointercancel',cancelTabDrag);
       chip.addEventListener('lostpointercapture',event=>{if(tabPointerDrag&&event.pointerId===tabPointerDrag.pointerId)clearTabDragState()});
       chip.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();s('close',String(tab.id));}});
-      chip.addEventListener('contextmenu',event=>{event.preventDefault();showTabContextMenu(event,tab.id,!!tab.pinned);});
+      chip.addEventListener('contextmenu',event=>{event.preventDefault();showTabContextMenu(event,Number(chip.dataset.tabId),chip.dataset.pinned==='true');});
       chip.append(title,close);c={chip,title,close};chips.set(tab.id,c);
       chip.classList.add('tab','enter');chip.addEventListener('animationend',()=>chip.classList.remove('enter'),{once:true});
     }
     c.chip.dataset.tabId=String(tab.id);
+    c.chip.dataset.pinned=tab.pinned?'true':'false';
     c.chip.classList.add('tab');c.chip.classList.toggle('active',index===current);
     c.chip.classList.toggle('pinned',!!tab.pinned);
     c.title.setAttribute('aria-label','Cambiar a '+(tab.title||'Nueva pestaña'));
