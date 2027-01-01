@@ -1509,13 +1509,14 @@ fn report_startup_failure(message: &str) {
 }
 
 
+fn validated_launch_url(argument:&str)->Option<String>{
+    if argument.len()>2048{return None}
+    let parsed=Url::parse(argument).ok()?;
+    if matches!(parsed.scheme(),"http"|"https"){Some(parsed.to_string())}else{None}
+}
+
 fn command_line_urls() -> Vec<String> {
-    std::env::args().skip(1)
-        .filter(|argument|argument.len()<=2048)
-        .filter_map(|argument|{
-            let parsed=Url::parse(&argument).ok()?;
-            if matches!(parsed.scheme(),"http"|"https"){Some(parsed.to_string())}else{None}
-        }).take(8).collect()
+    std::env::args().skip(1).filter_map(|argument|validated_launch_url(&argument)).take(8).collect()
 }
 
 #[cfg(target_os="windows")]
@@ -1861,6 +1862,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut current=restored.1.min(tabs.len().saturating_sub(1));
     let mut next_id=tabs.iter().map(|t|t.id).max().unwrap_or(0).saturating_add(1);
+    let has_startup_urls=!startup_urls.is_empty();
     for url in startup_urls {
         if tabs.len()==1 && tabs[0].url==NEW_TAB_URL && tabs[0].view.is_none() {
             tabs[0].url=url;
@@ -1869,7 +1871,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             tabs.push(Tab{id,url,title:"Nueva pestaña".into(),view:None,used:0});
         }
     }
-    if !tabs.is_empty(){current=tabs.len()-1;}
+    if has_startup_urls&&!tabs.is_empty(){current=tabs.len()-1;}
     let mut clock=0u64;
     let mut committed_urls: HashMap<u32,String>=tabs.iter().map(|tab|(tab.id,tab.url.clone())).collect();
     let active_url=tabs[current].url.clone();let active_id=tabs[current].id;
@@ -3133,6 +3135,16 @@ mod stabilization_tests {
         );
     }
 
+
+    #[test]
+    fn command_line_url_validation_accepts_only_http_and_https() {
+        assert_eq!(validated_launch_url("https://example.com/path").as_deref(),Some("https://example.com/path"));
+        assert_eq!(validated_launch_url("http://example.com").as_deref(),Some("http://example.com/"));
+        assert_eq!(validated_launch_url("file:///C:/secret.txt"),None);
+        assert_eq!(validated_launch_url("javascript:alert(1)"),None);
+        assert_eq!(validated_launch_url("not a URL"),None);
+        assert_eq!(validated_launch_url(&"https://example.com/".repeat(300)),None);
+    }
 
     #[test]
     fn browser_shortcuts_cover_page_navigation_and_tabs() {
