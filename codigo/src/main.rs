@@ -1055,8 +1055,7 @@ fn build_history_suggestions(
     let query = query.trim().to_lowercase();
     let mut positions: HashMap<String, usize> =
         HashMap::with_capacity(history.len() + bookmarks.len());
-    let mut items: Vec<HistorySuggestion> =
-        Vec::with_capacity(history.len() + bookmarks.len());
+    let mut items: Vec<HistorySuggestion> = Vec::with_capacity(history.len() + bookmarks.len());
 
     // Los marcadores se insertan primero para que, si una URL también aparece
     // en el historial, conserve la etiqueta de marcador y no se duplique.
@@ -1110,8 +1109,9 @@ fn build_history_suggestions(
         match positions.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => {
                 let item_index = *entry.get();
-                items[item_index].visits =
-                    items[item_index].visits.saturating_add(record.visits.max(1));
+                items[item_index].visits = items[item_index]
+                    .visits
+                    .saturating_add(record.visits.max(1));
             }
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(items.len());
@@ -2870,7 +2870,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(sender) = sender {
                     let core = sender.cast::<ICoreWebView2_15>()?;
                     let mut raw_uri = PWSTR::null();
-                    unsafe { core.FaviconUri(&mut raw_uri)?; }
+                    unsafe {
+                        core.FaviconUri(&mut raw_uri)?;
+                    }
                     let raw_uri = webview2_com::take_pwstr(raw_uri);
                     let favicon = safe_favicon_uri(&raw_uri);
                     let _ = favicon_proxy.send_event(Msg::FaviconChanged(id, favicon));
@@ -4543,6 +4545,22 @@ mod stabilization_tests {
     }
 
     #[test]
+    fn favicon_uri_only_allows_http_and_https_without_credentials() {
+        assert_eq!(
+            safe_favicon_uri("https://example.com/favicon.ico").as_deref(),
+            Some("https://example.com/favicon.ico")
+        );
+        assert_eq!(
+            safe_favicon_uri("http://example.com/icon.png").as_deref(),
+            Some("http://example.com/icon.png")
+        );
+        assert_eq!(safe_favicon_uri("data:image/png;base64,AAAA"), None);
+        assert_eq!(safe_favicon_uri("file:///C:/favicon.ico"), None);
+        assert_eq!(safe_favicon_uri("javascript:alert(1)"), None);
+        assert_eq!(safe_favicon_uri("https://user:pass@example.com/favicon.ico"), None);
+    }
+
+    #[test]
     fn suggestions_deduplicate_search_terms_and_keep_visit_count() {
         let history = vec![
             record("Buscar A", "https://www.google.com/search?q=Fortune", 3),
@@ -4566,13 +4584,10 @@ mod stabilization_tests {
         ]
         .into_iter()
         .collect();
-        let bookmarks: VecDeque<_> = vec![record(
-            "Fortune guardado",
-            "https://fortune.example/",
-            1,
-        )]
-        .into_iter()
-        .collect();
+        let bookmarks: VecDeque<_> =
+            vec![record("Fortune guardado", "https://fortune.example/", 1)]
+                .into_iter()
+                .collect();
 
         let results = build_history_suggestions(&history, &bookmarks, "fortune");
 
