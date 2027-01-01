@@ -81,6 +81,10 @@ jobs:
         working-directory: codigo/host-tests
         run: cargo test --locked
 
+      - name: Run Clippy
+        working-directory: codigo
+        run: cargo clippy --all-targets --locked
+
       - name: Test Windows application
         working-directory: codigo
         run: cargo test --locked
@@ -109,8 +113,10 @@ jobs:
           Copy-Item 'wa' $package -Recurse
           Copy-Item 'lists' $package -Recurse
           if (Test-Path 'LEEME.txt') { Copy-Item 'LEEME.txt' $package }
+          Copy-Item 'THIRD-PARTY-NOTICES.txt' $package
+          Copy-Item 'LICENSES' $package -Recurse
 
-          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt')) {
+          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
             if (-not (Test-Path (Join-Path $package $required))) { throw "Falta recurso obligatorio: $required" }
           }
           Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-Windows-x64.zip' -Force
