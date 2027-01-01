@@ -23,11 +23,10 @@ use tao::{
 use url::{form_urlencoded, Url};
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
-    ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
+    ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
-    FaviconChangedEventHandler, FindStartCompletedHandler, HistoryChangedEventHandler,
-    Microsoft::Web::WebView2::Win32::*, SetPermissionStateCompletedHandler, SourceChangedEventHandler,
-    StateChangedEventHandler,
+    FindStartCompletedHandler, HistoryChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
+    SetPermissionStateCompletedHandler, SourceChangedEventHandler, StateChangedEventHandler,
 };
 use windows_core::{Interface, BOOL, PCWSTR, PWSTR};
 use wry::{
@@ -4557,7 +4556,10 @@ mod stabilization_tests {
         assert_eq!(safe_favicon_uri("data:image/png;base64,AAAA"), None);
         assert_eq!(safe_favicon_uri("file:///C:/favicon.ico"), None);
         assert_eq!(safe_favicon_uri("javascript:alert(1)"), None);
-        assert_eq!(safe_favicon_uri("https://user:pass@example.com/favicon.ico"), None);
+        assert_eq!(
+            safe_favicon_uri("https://user:pass@example.com/favicon.ico"),
+            None
+        );
     }
 
     #[test]
