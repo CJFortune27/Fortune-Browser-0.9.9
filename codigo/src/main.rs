@@ -34,6 +34,12 @@ use wry::{
     WebViewExtWindows,
 };
 
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
+}
+
 const BAR: f64 = 78.0;
 const EXPANDED_BAR: f64 = 300.0;
 const NEW_TAB_URL: &str = "fortune://newtab";
@@ -843,6 +849,7 @@ fn reorder_tabs(
 // Los módulos de integración WhatsApp y multimedia están protegidos de cambios
 // automáticos: se validan y compilan, pero se conserva intacto su formato fuente.
 #[rustfmt::skip]
+#[allow(clippy::chunks_exact_to_as_chunks)]
 mod media;
 mod proxy;
 #[rustfmt::skip]
@@ -1568,7 +1575,7 @@ impl DownloadStore {
             "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
             "status": entry.status,
             "received": entry.received_bytes, "total": entry.total_bytes, "canResume": entry.can_resume,
-            "percent": if entry.total_bytes > 0 { (entry.received_bytes.saturating_mul(100) / entry.total_bytes).min(100) } else { 0 },
+            "percent": entry.received_bytes.saturating_mul(100).checked_div(entry.total_bytes).unwrap_or(0).min(100),
         })).collect()
     }
 
@@ -1693,15 +1700,13 @@ fn attach_download_progress(
         let progress_store = store.clone();
         let starting = DownloadStartingEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
-            let operation = unsafe { args.DownloadOperation()? };
+            let operation = args.DownloadOperation()?;
             let mut uri = PWSTR::null();
             let mut result_path = PWSTR::null();
-            unsafe {
-                operation.Uri(&mut uri)?;
-                operation.ResultFilePath(&mut result_path)?;
-            }
-            let url = unsafe { webview2_com::take_pwstr(uri) };
-            let result_path = unsafe { webview2_com::take_pwstr(result_path) };
+            operation.Uri(&mut uri)?;
+            operation.ResultFilePath(&mut result_path)?;
+            let url = webview2_com::take_pwstr(uri);
+            let result_path = webview2_com::take_pwstr(result_path);
             let Some(download_id) = progress_store
                 .try_borrow()
                 .ok()
@@ -1721,10 +1726,8 @@ fn attach_download_progress(
                     if let Some(operation) = sender {
                         let mut received = 0i64;
                         let mut total = 0i64;
-                        unsafe {
-                            operation.BytesReceived(&mut received)?;
-                            operation.TotalBytesToReceive(&mut total)?;
-                        }
+                        operation.BytesReceived(&mut received)?;
+                        operation.TotalBytesToReceive(&mut total)?;
                         let _ = bytes_proxy.send_event(Msg::DownloadProgress(
                             download_id,
                             received.max(0) as u64,
@@ -1734,9 +1737,7 @@ fn attach_download_progress(
                     Ok(())
                 }));
             let mut bytes_token = 0i64;
-            unsafe {
-                operation.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token)?;
-            }
+            operation.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token)?;
 
             let state_proxy = proxy.clone();
             let state_handler = StateChangedEventHandler::create(Box::new(move |sender, _| {
@@ -1744,29 +1745,23 @@ fn attach_download_progress(
                     return Ok(());
                 };
                 let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
-                unsafe {
-                    operation.State(&mut state)?;
-                }
+                operation.State(&mut state)?;
                 let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
                 if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-                    unsafe {
-                        operation.InterruptReason(&mut reason)?;
-                    }
+                    operation.InterruptReason(&mut reason)?;
                 }
                 if let Some(status) = download_status_from_webview_state(state, reason) {
                     let mut path = PWSTR::null();
                     let mut received = 0i64;
                     let mut total = 0i64;
                     let mut can_resume = BOOL(0);
-                    unsafe {
-                        let _ = operation.ResultFilePath(&mut path);
-                        let _ = operation.BytesReceived(&mut received);
-                        let _ = operation.TotalBytesToReceive(&mut total);
-                        if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-                            let _ = operation.CanResume(&mut can_resume);
-                        }
+                    let _ = operation.ResultFilePath(&mut path);
+                    let _ = operation.BytesReceived(&mut received);
+                    let _ = operation.TotalBytesToReceive(&mut total);
+                    if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                        let _ = operation.CanResume(&mut can_resume);
                     }
-                    let path = unsafe { webview2_com::take_pwstr(path) };
+                    let path = webview2_com::take_pwstr(path);
                     let path = if path.is_empty() {
                         None
                     } else {
@@ -1786,9 +1781,7 @@ fn attach_download_progress(
                 Ok(())
             }));
             let mut state_token = 0i64;
-            unsafe {
-                operation.add_StateChanged(&state_handler, &mut state_token)?;
-            }
+            operation.add_StateChanged(&state_handler, &mut state_token)?;
             Ok(())
         }));
         let mut token = 0i64;
@@ -1880,29 +1873,18 @@ fn confirm_open_download(path: &Path) -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::ffi::c_void;
-        #[link(name = "user32")]
-        extern "system" {
-            fn MessageBoxW(
-                owner: *mut c_void,
-                text: *const u16,
-                caption: *const u16,
-                kind: u32,
-            ) -> i32;
-        }
-        let text:Vec<u16>=format!("Vas a abrir un archivo ejecutable o de comandos:\n{}\n\nÁbrelo solo si confías en su origen.",path.file_name().unwrap_or_default().to_string_lossy()).encode_utf16().chain([0]).collect();
+        let text: Vec<u16> = format!(
+            "Vas a abrir un archivo ejecutable o de comandos:\n{}\n\nÁbrelo solo si confías en su origen.",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        )
+        .encode_utf16()
+        .chain([0])
+        .collect();
         let caption: Vec<u16> = "Advertencia de seguridad — Fortune Browser"
             .encode_utf16()
             .chain([0])
             .collect();
-        return unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                text.as_ptr(),
-                caption.as_ptr(),
-                0x24 | 0x100,
-            )
-        } == 6;
+        unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), 0x24 | 0x100) == 6 }
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -1944,7 +1926,7 @@ fn attach_source_tracking(
                     if let Some(sender) = sender {
                         let mut source = PWSTR::null();
                         sender.Source(&mut source)?;
-                        let url = unsafe { webview2_com::take_pwstr(source) };
+                        let url = webview2_com::take_pwstr(source);
                         if !url.is_empty() {
                             let _ = source_proxy.send_event(Msg::SourceUrl(tab_id, url));
                         }
@@ -1960,7 +1942,7 @@ fn attach_source_tracking(
                     if let Some(sender) = sender {
                         let mut source = PWSTR::null();
                         sender.Source(&mut source)?;
-                        let url = unsafe { webview2_com::take_pwstr(source) };
+                        let url = webview2_com::take_pwstr(source);
                         if !url.is_empty() {
                             let _ = history_proxy.send_event(Msg::SourceUrl(tab_id, url));
                         }
@@ -1985,9 +1967,10 @@ fn is_localhost_address(value: &str) -> bool {
 
 fn to_url(input: &str, prefs: &Preferences) -> String {
     let value = input.trim();
-    if value.starts_with("http://") || value.starts_with("https://") {
-        value.to_string()
-    } else if value.starts_with("about:") {
+    if value.starts_with("http://")
+        || value.starts_with("https://")
+        || value.starts_with("about:")
+    {
         value.to_string()
     } else if is_localhost_address(value) {
         format!("http://{value}")
@@ -2188,7 +2171,6 @@ fn main() {
 }
 
 fn report_startup_failure(message: &str) {
-    use std::io::Write;
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -2207,16 +2189,6 @@ fn report_startup_failure(message: &str) {
     let _ = atomic_write(&log_path, format!("event={category}\n").as_bytes());
     #[cfg(target_os = "windows")]
     unsafe {
-        use std::ffi::c_void;
-        #[link(name = "user32")]
-        extern "system" {
-            fn MessageBoxW(
-                owner: *mut c_void,
-                text: *const u16,
-                caption: *const u16,
-                kind: u32,
-            ) -> i32;
-        }
         let text: Vec<u16> = message
             .chars()
             .take(1800)
@@ -2228,12 +2200,7 @@ fn report_startup_failure(message: &str) {
             .encode_utf16()
             .chain([0])
             .collect();
-        let _ = MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            caption.as_ptr(),
-            0x10 | 0x10000,
-        );
+        let _ = MessageBoxW(0, text.as_ptr(), caption.as_ptr(), 0x10 | 0x10000);
     }
 }
 
@@ -2515,10 +2482,8 @@ fn start_native_find(
                 if let Some(sender) = sender {
                     let mut total = 0;
                     let mut active = 0;
-                    unsafe {
-                        sender.MatchCount(&mut total)?;
-                        sender.ActiveMatchIndex(&mut active)?;
-                    }
+                    sender.MatchCount(&mut total)?;
+                    sender.ActiveMatchIndex(&mut active)?;
                     let _ = count_proxy.send_event(Msg::FindCount(tab_id, active, total));
                 }
                 Ok(())
@@ -2529,10 +2494,8 @@ fn start_native_find(
                 if let Some(sender) = sender {
                     let mut total = 0;
                     let mut active = 0;
-                    unsafe {
-                        sender.MatchCount(&mut total)?;
-                        sender.ActiveMatchIndex(&mut active)?;
-                    }
+                    sender.MatchCount(&mut total)?;
+                    sender.ActiveMatchIndex(&mut active)?;
                     let _ = index_proxy.send_event(Msg::FindCount(tab_id, active, total));
                 }
                 Ok(())
@@ -2552,10 +2515,8 @@ fn start_native_find(
             if result.is_ok() {
                 let mut total = 0;
                 let mut active = 0;
-                unsafe {
-                    start_find.MatchCount(&mut total)?;
-                    start_find.ActiveMatchIndex(&mut active)?;
-                }
+                start_find.MatchCount(&mut total)?;
+                start_find.ActiveMatchIndex(&mut active)?;
                 let _ = start_proxy.send_event(Msg::FindCount(tab_id, active, total));
             }
             Ok(())
@@ -2799,10 +2760,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                 let mut key = 0u32;
-                unsafe {
-                    args.KeyEventKind(&mut kind)?;
-                    args.VirtualKey(&mut key)?;
-                }
+                args.KeyEventKind(&mut kind)?;
+                args.VirtualKey(&mut key)?;
                 if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
                     return Ok(());
                 }
@@ -2811,9 +2770,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let p = proton_active.load(std::sync::atomic::Ordering::SeqCst);
                     let s = shield_active.load(std::sync::atomic::Ordering::SeqCst);
                     if d || p || s {
-                        unsafe {
-                            args.SetHandled(true)?;
-                        }
+                        args.SetHandled(true)?;
                         if d {
                             let _ = command_proxy.send_event(Msg::DownloadsPopupDismiss);
                         }
@@ -2826,12 +2783,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         return Ok(());
                     }
                 }
-                let ctrl = unsafe { GetKeyState(0x11) < 0 };
-                let shift = unsafe { GetKeyState(0x10) < 0 };
+                let ctrl = GetKeyState(0x11) < 0;
+                let shift = GetKeyState(0x10) < 0;
                 if let Some(command) = browser_shortcut_command(key, ctrl, shift) {
-                    unsafe {
-                        args.SetHandled(true)?;
-                    }
+                    args.SetHandled(true)?;
                     let _ = command_proxy.send_event(Msg::Ui(command));
                 }
                 Ok(())
@@ -2839,7 +2794,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
         }
 
-        unsafe {
+        {
             let audio_proxy = proxy.clone();
             let handler = webview2_com::IsDocumentPlayingAudioChangedEventHandler::create(
                 Box::new(move |sender, _| {
@@ -3024,12 +2979,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if downloads.borrow().has_active() {
                     #[cfg(target_os = "windows")]
                     {
-                        use std::ffi::c_void;
-                        #[link(name = "user32")]
-                        extern "system" { fn MessageBoxW(owner: *mut c_void,text: *const u16,caption: *const u16,kind:u32)->i32; }
-                        let text:Vec<u16>="Hay descargas activas o pausadas. Si cierras Fortune, pueden interrumpirse. ¿Deseas salir de todos modos?".encode_utf16().chain([0]).collect();
-                        let caption:Vec<u16>="Fortune Browser".encode_utf16().chain([0]).collect();
-                        let answer=unsafe{MessageBoxW(window.hwnd() as *mut c_void,text.as_ptr(),caption.as_ptr(),0x24|0x100)};
+                        let text: Vec<u16> = "Hay descargas activas o pausadas. Si cierras Fortune, pueden interrumpirse. ¿Deseas salir de todos modos?"
+                            .encode_utf16()
+                            .chain([0])
+                            .collect();
+                        let caption: Vec<u16> = "Fortune Browser".encode_utf16().chain([0]).collect();
+                        let answer = unsafe {
+                            MessageBoxW(window.hwnd(), text.as_ptr(), caption.as_ptr(), 0x24 | 0x100)
+                        };
                         if answer!=6{return;}
                     }
                 }
@@ -3301,12 +3258,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                                 let Some(args) = args else { return Ok(()) };
                                                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                                                 let mut key = 0u32;
-                                                unsafe {
-                                                    args.KeyEventKind(&mut kind)?;
-                                                    args.VirtualKey(&mut key)?;
-                                                }
+                                                args.KeyEventKind(&mut kind)?;
+                                                args.VirtualKey(&mut key)?;
                                                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
-                                                    unsafe { args.SetHandled(true)?; }
+                                                    args.SetHandled(true)?;
                                                     let _ = key_proxy.send_event(Msg::ProtonDismiss);
                                                 }
                                                 Ok(())
@@ -3380,12 +3335,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                                 let Some(args) = args else { return Ok(()) };
                                                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                                                 let mut key = 0u32;
-                                                unsafe {
-                                                    args.KeyEventKind(&mut kind)?;
-                                                    args.VirtualKey(&mut key)?;
-                                                }
+                                                args.KeyEventKind(&mut kind)?;
+                                                args.VirtualKey(&mut key)?;
                                                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
-                                                    unsafe { args.SetHandled(true)?; }
+                                                    args.SetHandled(true)?;
                                                     let _ = key_proxy.send_event(Msg::DownloadsPopupDismiss);
                                                 }
                                                 Ok(())
@@ -3741,7 +3694,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Some(index)=tabs.iter().position(|tab|tab.id==id) {
                                     let active_id=tabs.get(current).map(|tab|tab.id);
                                     let mut moved=tabs.remove(index);
-                                    moved.pinned=!moved.pinned;
+                                    moved.pinned = !moved.pinned;
                                     let insert_at=if moved.pinned {
                                         tabs.iter().position(|tab|!tab.pinned).unwrap_or(tabs.len())
                                     } else {
@@ -4228,7 +4181,7 @@ mod stabilization_tests {
         let entry = reloaded
             .entries
             .iter()
-            .find(|entry| entry.path == path.to_string_lossy().to_string())
+            .find(|entry| entry.path == path.to_string_lossy())
             .unwrap();
         assert_eq!(entry.tab_id, 27);
         assert_eq!(entry.status, "Interrumpida");
@@ -4247,7 +4200,7 @@ mod stabilization_tests {
         let first_id = store
             .entries
             .iter()
-            .find(|entry| entry.path == first.to_string_lossy().to_string())
+            .find(|entry| entry.path == first.to_string_lossy())
             .unwrap()
             .id;
         store.apply_state(first_id, "Completada", Some(first.clone()), 100, 100, false);
@@ -4255,12 +4208,12 @@ mod stabilization_tests {
         let completed = store
             .entries
             .iter()
-            .find(|entry| entry.path == first.to_string_lossy().to_string())
+            .find(|entry| entry.path == first.to_string_lossy())
             .unwrap();
         let active = store
             .entries
             .iter()
-            .find(|entry| entry.path == second.to_string_lossy().to_string())
+            .find(|entry| entry.path == second.to_string_lossy())
             .unwrap();
         assert_eq!(completed.status, "Completada");
         assert_eq!(active.status, "En curso");
@@ -4293,12 +4246,12 @@ mod stabilization_tests {
         let cancelled = store
             .entries
             .iter()
-            .find(|entry| entry.path == cancelled_path.to_string_lossy().to_string())
+            .find(|entry| entry.path == cancelled_path.to_string_lossy())
             .unwrap();
         let active = store
             .entries
             .iter()
-            .find(|entry| entry.path == active_path.to_string_lossy().to_string())
+            .find(|entry| entry.path == active_path.to_string_lossy())
             .unwrap();
         assert_eq!(cancelled.status, "Cancelada");
         assert_eq!(active.status, "En curso");
@@ -4462,7 +4415,7 @@ mod stabilization_tests {
         let id = store
             .entries
             .iter()
-            .find(|entry| entry.path == path.to_string_lossy().to_string())
+            .find(|entry| entry.path == path.to_string_lossy())
             .unwrap()
             .id;
         store.apply_state(id, "Interrumpida", Some(path.clone()), 0, 0, false);
@@ -4470,7 +4423,7 @@ mod stabilization_tests {
         let entry = store
             .entries
             .iter()
-            .find(|entry| entry.path == path.to_string_lossy().to_string())
+            .find(|entry| entry.path == path.to_string_lossy())
             .unwrap();
         assert_eq!(entry.status, "Interrumpida");
         let _ = fs::remove_dir_all(store.history_path.parent().unwrap());
@@ -4492,12 +4445,12 @@ mod stabilization_tests {
         let entry = store
             .entries
             .iter()
-            .find(|entry| entry.path == path.to_string_lossy().to_string())
+            .find(|entry| entry.path == path.to_string_lossy())
             .unwrap();
         let other = store
             .entries
             .iter()
-            .find(|entry| entry.path == other_path.to_string_lossy().to_string())
+            .find(|entry| entry.path == other_path.to_string_lossy())
             .unwrap();
         assert_eq!(entry.status, "En curso");
         assert_eq!(other.status, "En curso");
@@ -4561,8 +4514,10 @@ mod stabilization_tests {
     fn migrates_legacy_single_profile_without_changing_browser_data_path() {
         let dir = temporary_profile_dir("migration");
         fs::write(dir.join("profile-avatar.webp"), b"legacy-avatar").unwrap();
-        let mut prefs = Preferences::default();
-        prefs.profile_name = "Perfil anterior".into();
+        let mut prefs = Preferences {
+            profile_name: "Perfil anterior".into(),
+            ..Preferences::default()
+        };
         let store = ProfileStore::load(&dir, &mut prefs);
         assert_eq!(store.active_id.as_deref(), Some("profile-1"));
         assert_eq!(prefs.profile_name, "Perfil anterior");
@@ -4587,8 +4542,10 @@ mod stabilization_tests {
     fn corrupt_profile_json_is_backed_up_before_legacy_migration() {
         let dir = temporary_profile_dir("corrupt");
         fs::write(dir.join("profiles.json"), b"{not-json").unwrap();
-        let mut prefs = Preferences::default();
-        prefs.profile_name = "Perfil recuperado".into();
+        let mut prefs = Preferences {
+            profile_name: "Perfil recuperado".into(),
+            ..Preferences::default()
+        };
         let store = ProfileStore::load(&dir, &mut prefs);
         assert!(dir.join("profiles.json.corrupt.bak").is_file());
         assert_eq!(store.active_id.as_deref(), Some("profile-1"));
@@ -4598,8 +4555,10 @@ mod stabilization_tests {
 
     #[test]
     fn new_tab_receives_active_profile_name_as_json_data() {
-        let mut prefs = Preferences::default();
-        prefs.profile_name = "Fortune Tester".into();
+        let mut prefs = Preferences {
+            profile_name: "Fortune Tester".into(),
+            ..Preferences::default()
+        };
         let html = build_new_tab_html(&prefs);
         assert!(html.contains(r#""profileName":"Fortune Tester""#));
         assert!(html.contains("welcomeName=(CONFIG.profileName||'').trim();"));

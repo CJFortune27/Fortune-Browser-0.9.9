@@ -116,19 +116,15 @@ pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_co
                     let Some(args) = args else { return Ok(()) };
                     let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                     let mut key = 0u32;
-                    unsafe {
-                        args.KeyEventKind(&mut kind)?;
-                        args.VirtualKey(&mut key)?;
-                    }
+                    args.KeyEventKind(&mut kind)?;
+                    args.VirtualKey(&mut key)?;
                     if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
                         return Ok(());
                     }
                     if key == 0x7A {
                         let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
-                        unsafe {
-                            args.SetHandled(true)?;
-                            args.PhysicalKeyStatus(&mut status)?;
-                        }
+                        args.SetHandled(true)?;
+                        args.PhysicalKeyStatus(&mut status)?;
                         if !status.WasKeyDown.as_bool() {
                             let _ = keys.send_event(Msg::F11);
                         }
@@ -146,7 +142,7 @@ pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_co
         core.add_ScriptDialogOpening(
             &ScriptDialogOpeningEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
-                unsafe {
+                {
                     let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
                     args.Kind(&mut kind)?;
                     push(
@@ -180,7 +176,7 @@ pub fn attach(view: &WebView, id: u32, proxy: EventLoopProxy<Msg>) -> windows_co
                 let (Some(sender), Some(args)) = (sender, args) else {
                     return Ok(());
                 };
-                unsafe {
+                {
                     let url = text(|p| args.Uri(p));
                     let opener = text(|p| sender.Source(p));
                     let mut user = BOOL::default();

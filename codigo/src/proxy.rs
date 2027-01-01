@@ -46,6 +46,7 @@ impl Drop for Slot {
 }
 
 /// Cambia la ruta y corta lo abierto para que nada siga por la anterior.
+#[cfg(test)]
 pub fn route(port: u16) {
     let drained: Vec<TcpStream> = {
         let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

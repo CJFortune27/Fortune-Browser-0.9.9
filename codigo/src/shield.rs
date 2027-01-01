@@ -408,18 +408,6 @@ impl Shield {
         (blocked, redirect, rewritten)
     }
 
-    pub fn should_block(
-        &mut self,
-        tab_id: u32,
-        target_url: &str,
-        page_url: &str,
-        resource_type: &str,
-        method: &str,
-    ) -> bool {
-        self.inspect_request(tab_id, target_url, page_url, resource_type, method)
-            .0
-    }
-
     pub fn toggle_site_exception(&mut self, page_url: &str) -> bool {
         let Some(host) = Self::host_for(page_url) else {
             return false;
@@ -633,9 +621,7 @@ pub fn attach(
             if blocked {
                 if let Some(destination) = redirect {
                     let wide: Vec<u16> = destination.encode_utf16().chain([0]).collect();
-                    unsafe {
-                        request.SetUri(PCWSTR(wide.as_ptr()))?;
-                    }
+                    request.SetUri(PCWSTR(wide.as_ptr()))?;
                 } else {
                     args.SetResponse(&env.CreateWebResourceResponse(
                         None,
@@ -647,9 +633,7 @@ pub fn attach(
                 changed();
             } else if let Some(destination) = rewritten {
                 let wide: Vec<u16> = destination.encode_utf16().chain([0]).collect();
-                unsafe {
-                    request.SetUri(PCWSTR(wide.as_ptr()))?;
-                }
+                request.SetUri(PCWSTR(wide.as_ptr()))?;
             }
             Ok(())
         }));
