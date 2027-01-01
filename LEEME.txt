@@ -28,6 +28,10 @@ DATOS Y PERFILES
 - Los perfiles locales personalizan nombre, fotografía y bienvenida; comparten cookies, historial, marcadores y sesión de WhatsApp. No son perfiles aislados.
 - Las versiones anteriores se migran sin borrar cookies ni la sesión de WhatsApp.
 
+LICENCIA
+- El código original de Fortune Browser se distribuye bajo Apache License 2.0; consulta el archivo LICENSE.
+- Los componentes y recursos de terceros conservan sus propias licencias. Revisa THIRD-PARTY-NOTICES.txt y la carpeta LICENSES.
+
 COMPILAR
 - Windows x64 con Node.js 22, Corepack/pnpm y Rust/MSVC: ejecuta build-release.bat.
 - El script descarga la revisión fijada de la extensión oficial Proton VPN, compila sus archivos y los empaqueta con Fortune.

@@ -1,3 +1,10 @@
+FORTUNE BROWSER — PROJECT LICENSE
+----------------------------------
+The original Fortune Browser source code is licensed under Apache License
+2.0; see the root LICENSE file. This project-level license does not replace,
+relicense, or override the separate licenses of bundled third-party code,
+extensions, filter lists, libraries, or assets identified below.
+
 THIRD-PARTY NOTICES
 ====================
 

@@ -77,17 +77,17 @@ jobs:
         with:
           workspaces: codigo -> target
 
-      - name: Format Rust sources
+      - name: Check Rust formatting
         working-directory: codigo
-        run: cargo fmt --all
+        run: cargo fmt --all -- --check
 
       - name: Test platform-independent host modules
         working-directory: codigo/host-tests
         run: cargo test --locked
 
-      - name: Run Clippy
+      - name: Run Clippy with warnings denied
         working-directory: codigo
-        run: cargo clippy --all-targets --locked
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Test Windows application
         working-directory: codigo
@@ -117,10 +117,11 @@ jobs:
           Copy-Item 'wa' $package -Recurse
           Copy-Item 'lists' $package -Recurse
           if (Test-Path 'LEEME.txt') { Copy-Item 'LEEME.txt' $package }
+          Copy-Item 'LICENSE' $package
           Copy-Item 'THIRD-PARTY-NOTICES.txt' $package
           Copy-Item 'LICENSES' $package -Recurse
 
-          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
+          foreach ($required in @('FortuneBrowser.exe','WebView2Loader.dll','LICENSE','extensions/proton/manifest.json','wa/wa.js','wa/wa.wasm','lists/easylist.txt','THIRD-PARTY-NOTICES.txt','LICENSES/GPL-3.0.txt','LICENSES/CC-BY-SA-3.0.txt')) {
             if (-not (Test-Path (Join-Path $package $required))) { throw "Falta recurso obligatorio: $required" }
           }
           Compress-Archive -Path (Join-Path $package '*') -DestinationPath 'FortuneBrowser-Windows-x64.zip' -Force

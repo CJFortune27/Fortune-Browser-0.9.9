@@ -54,6 +54,7 @@ if not exist "%~dp0dist\FortuneBrowser-win64\extensions\proton\manifest.json" go
 xcopy "%~dp0wa" "%~dp0dist\FortuneBrowser-win64\wa\\" /E /I /Y >nul || goto package_error
 xcopy "%~dp0lists" "%~dp0dist\FortuneBrowser-win64\lists\\" /E /I /Y >nul || goto package_error
 copy /Y "%~dp0LEEME.txt" "%~dp0dist\FortuneBrowser-win64\LEEME.txt" >nul || goto package_error
+copy /Y "%~dp0LICENSE" "%~dp0dist\FortuneBrowser-win64\LICENSE" >nul || goto package_error
 copy /Y "%~dp0THIRD-PARTY-NOTICES.txt" "%~dp0dist\FortuneBrowser-win64\THIRD-PARTY-NOTICES.txt" >nul || goto package_error
 xcopy "%~dp0LICENSES" "%~dp0dist\FortuneBrowser-win64\LICENSES\\" /E /I /Y >nul || goto package_error
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%~dp0dist\FortuneBrowser-win64\*' -DestinationPath '%~dp0dist\FortuneBrowser-Windows-x64.zip' -Force" || goto package_error

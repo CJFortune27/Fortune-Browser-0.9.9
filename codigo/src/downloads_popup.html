@@ -59,6 +59,17 @@ function formatBytes(bytes){
   while(value>=1024&&index<units.length-1){value/=1024;index++}
   return value.toFixed(index===0?0:1)+' '+units[index];
 }
+function formatRemaining(seconds){
+  if(!Number.isFinite(seconds)||seconds<0||seconds>7*24*60*60)return '';
+  const total=Math.max(1,Math.ceil(seconds));
+  if(total<60)return '~'+total+' s restantes';
+  const minutes=Math.ceil(total/60);
+  if(minutes<60)return '~'+minutes+' min restantes';
+  const hours=Math.floor(total/3600),remainingMinutes=Math.ceil((total%3600)/60);
+  if(hours<24)return '~'+hours+' h '+remainingMinutes+' min restantes';
+  const days=Math.floor(hours/24),remainingHours=hours%24;
+  return '~'+days+' d '+remainingHours+' h restantes';
+}
 function addAction(container,label,command,id){
   const button=document.createElement('button');button.type='button';button.textContent=label;
   button.onclick=()=>ipcSend(command,String(id));container.appendChild(button);
@@ -79,14 +90,26 @@ function renderDownloads(entries){
     const received=Number(entry.received||0),total=Number(entry.total||0);
     const now=performance.now(),sample=speedSamples.get(entry.id);
     let speed=0;
-    if(sample&&now>sample.time)speed=Math.max(0,(received-sample.bytes)*1000/(now-sample.time));
-    speedSamples.set(entry.id,{bytes:received,time:now});
+    let lastProgressAt=sample?.lastProgressAt||now;
+    if(sample&&now>sample.time){
+      const delta=received-sample.bytes;
+      if(delta>0){
+        const instantaneous=delta*1000/(now-sample.time);
+        speed=sample.speed>0?sample.speed*.68+instantaneous*.32:instantaneous;
+        lastProgressAt=now;
+      }else if(now-lastProgressAt<1600){
+        speed=sample.speed||0;
+      }
+    }
+    speedSamples.set(entry.id,{bytes:received,time:now,speed,lastProgressAt});
     meta.textContent=((entry.status==='En curso'||entry.status==='Pausada'||entry.canResume)&&total>0
       ?formatBytes(received)+' / '+formatBytes(total)+' · ':'')+(entry.url||entry.path||'');
     meta.title=entry.path||entry.url||'';main.append(name,meta);
     if(entry.status==='En curso'&&speed>0){
       const speedNode=document.createElement('div');speedNode.className='download-speed';
-      speedNode.textContent=formatBytes(speed)+'/s';main.appendChild(speedNode);
+      const eta=total>received&&received>0?formatRemaining((total-received)/speed):'';
+      speedNode.textContent=formatBytes(speed)+'/s'+(eta?' · '+eta:'');
+      main.appendChild(speedNode);
     }
     if(entry.status==='En curso'||entry.status==='Pausada'||entry.canResume){
       const track=document.createElement('div');track.className='progress-track';

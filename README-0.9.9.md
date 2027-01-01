@@ -1,5 +1,7 @@
 # Fortune Browser 0.9.9 — Proton VPN integrado y gestión de pestañas
 
+El código original de Fortune Browser se distribuye bajo Apache License 2.0 (consulta `LICENSE`). Las extensiones, listas y otros recursos de terceros conservan sus licencias propias, detalladas en `THIRD-PARTY-NOTICES.txt`.
+
 La versión 0.9.9 parte de la integración Proton VPN ya funcional de la 0.9.8. Mantiene el perfil WebView2 compartido, el bloqueador, la interfaz y los módulos existentes; no cambia el motor de red de WhatsApp Rust.
 
 ## Proton VPN desplegable
