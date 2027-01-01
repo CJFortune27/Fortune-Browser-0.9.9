@@ -1508,7 +1508,122 @@ fn report_startup_failure(message: &str) {
     }
 }
 
+
+fn command_line_urls() -> Vec<String> {
+    std::env::args().skip(1)
+        .filter(|argument|argument.len()<=2048)
+        .filter_map(|argument|{
+            let parsed=Url::parse(&argument).ok()?;
+            if matches!(parsed.scheme(),"http"|"https"){Some(parsed.to_string())}else{None}
+        }).take(8).collect()
+}
+
+#[cfg(target_os="windows")]
+struct SingleInstance { mutex: *mut std::ffi::c_void }
+
+#[cfg(target_os="windows")]
+impl SingleInstance {
+    fn acquire() -> std::io::Result<Option<Self>> {
+        use std::{ffi::c_void,os::windows::ffi::OsStrExt};
+        #[link(name="kernel32")]
+        extern "system" {
+            fn CreateMutexW(attributes:*mut c_void,initial_owner:i32,name:*const u16)->*mut c_void;
+            fn GetLastError()->u32;
+            fn CloseHandle(handle:*mut c_void)->i32;
+        }
+        const ERROR_ALREADY_EXISTS:u32=183;
+        let name:Vec<u16>=std::ffi::OsStr::new("Local\\FortuneBrowser-Instance").encode_wide().chain([0]).collect();
+        let handle=unsafe{CreateMutexW(std::ptr::null_mut(),0,name.as_ptr())};
+        if handle.is_null(){return Err(std::io::Error::last_os_error())}
+        if unsafe{GetLastError()}==ERROR_ALREADY_EXISTS {
+            let urls=command_line_urls();
+            let _=Self::forward(&urls);
+            unsafe{CloseHandle(handle);}
+            return Ok(None)
+        }
+        Ok(Some(Self{mutex:handle}))
+    }
+
+    fn forward(urls:&[String])->std::io::Result<()> {
+        use std::{ffi::c_void,os::windows::ffi::OsStrExt,time::Duration};
+        #[link(name="kernel32")]
+        extern "system" {
+            fn WaitNamedPipeW(name:*const u16,timeout:u32)->i32;
+            fn CreateFileW(name:*const u16,access:u32,share:u32,security:*mut c_void,creation:u32,flags:u32,template:*mut c_void)->*mut c_void;
+            fn WriteFile(file:*mut c_void,buffer:*const c_void,size:u32,written:*mut u32,overlapped:*mut c_void)->i32;
+            fn CloseHandle(handle:*mut c_void)->i32;
+        }
+        let name:Vec<u16>=std::ffi::OsStr::new(r"\\.\pipe\FortuneBrowser-Instance").encode_wide().chain([0]).collect();
+        let mut payload=if urls.is_empty(){String::from("activate\n")}else{urls.join("\n")};
+        payload.push('\n');
+        if payload.len()>16_000{return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"Too many URLs"))}
+        let mut handle=std::ptr::null_mut();
+        for _ in 0..10 {
+            if unsafe{WaitNamedPipeW(name.as_ptr(),500)}!=0 {
+                handle=unsafe{CreateFileW(name.as_ptr(),0x40000000,0,std::ptr::null_mut(),3,0,std::ptr::null_mut())};
+                if !handle.is_null() && handle as isize != -1 {break}
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if handle.is_null()||handle as isize == -1{return Err(std::io::Error::last_os_error())}
+        let mut written=0u32;
+        let result=unsafe{WriteFile(handle,payload.as_ptr().cast(),payload.len() as u32,&mut written,std::ptr::null_mut())};
+        unsafe{CloseHandle(handle);}
+        if result==0||written as usize!=payload.len(){return Err(std::io::Error::last_os_error())}
+        Ok(())
+    }
+
+    fn start_pipe(&self,proxy:tao::event_loop::EventLoopProxy<Msg>) {
+        use std::{ffi::c_void,os::windows::ffi::OsStrExt};
+        #[link(name="kernel32")]
+        extern "system" {
+            fn CreateNamedPipeW(name:*const u16,open_mode:u32,pipe_mode:u32,max_instances:u32,out_size:u32,in_size:u32,timeout:u32,security:*mut c_void)->*mut c_void;
+            fn ConnectNamedPipe(pipe:*mut c_void,overlapped:*mut c_void)->i32;
+            fn ReadFile(pipe:*mut c_void,buffer:*mut c_void,size:u32,read:*mut u32,overlapped:*mut c_void)->i32;
+            fn DisconnectNamedPipe(pipe:*mut c_void)->i32;
+            fn CloseHandle(handle:*mut c_void)->i32;
+        }
+        let name:Vec<u16>=std::ffi::OsStr::new(r"\\.\pipe\FortuneBrowser-Instance").encode_wide().chain([0]).collect();
+        std::thread::spawn(move||loop{
+            let pipe=unsafe{CreateNamedPipeW(name.as_ptr(),0x1,0x4|0x2,1,16_384,16_384,0,std::ptr::null_mut())};
+            if pipe.is_null()||pipe as isize == -1{std::thread::sleep(std::time::Duration::from_secs(1));continue}
+            let connected=unsafe{ConnectNamedPipe(pipe,std::ptr::null_mut())};
+            if connected!=0 {
+                let mut buffer=vec![0u8;16_384];let mut read=0u32;
+                if unsafe{ReadFile(pipe,buffer.as_mut_ptr().cast(),buffer.len() as u32,&mut read,std::ptr::null_mut())}!=0 {
+                    let payload=String::from_utf8_lossy(&buffer[..read as usize]);
+                    for line in payload.lines().take(8) {
+                        let Ok(url)=Url::parse(line.trim()) else{continue};
+                        if matches!(url.scheme(),"http"|"https"){let _=proxy.send_event(Msg::Open(url.to_string()));}
+                    }
+                }
+            }
+            unsafe{DisconnectNamedPipe(pipe);CloseHandle(pipe);}
+        });
+    }
+}
+
+#[cfg(not(target_os="windows"))]
+struct SingleInstance;
+
+#[cfg(not(target_os="windows"))]
+impl SingleInstance {
+    fn acquire()->std::io::Result<Option<Self>>{Ok(Some(Self))}
+    fn start_pipe(&self,_proxy:tao::event_loop::EventLoopProxy<Msg>){}
+}
+
+#[cfg(target_os="windows")]
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        #[link(name="kernel32")]
+        extern "system" {fn CloseHandle(handle:*mut std::ffi::c_void)->i32;}
+        unsafe{CloseHandle(self.mutex);}
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(instance)=SingleInstance::acquire()? else { return Ok(()); };
+    let startup_urls=command_line_urls();
     let data_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("Fortune");
     fs::create_dir_all(&data_dir)?;
 
@@ -1519,6 +1634,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let downloads = Rc::new(RefCell::new(DownloadStore::load(&data_dir)));
     let browser_data = Rc::new(RefCell::new(BrowserData::load(&data_dir)));
     let events = EventLoopBuilder::<Msg>::with_user_event().build();
+    instance.start_pipe(events.create_proxy());
     let filter_update_dir=data_dir.clone();
     let filter_update_proxy=events.create_proxy();
     std::thread::spawn(move || {
@@ -1745,6 +1861,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut current=restored.1.min(tabs.len().saturating_sub(1));
     let mut next_id=tabs.iter().map(|t|t.id).max().unwrap_or(0).saturating_add(1);
+    for url in startup_urls {
+        if tabs.len()==1 && tabs[0].url==NEW_TAB_URL && tabs[0].view.is_none() {
+            tabs[0].url=url;
+        } else {
+            let id=next_id;next_id=next_id.saturating_add(1);
+            tabs.push(Tab{id,url,title:"Nueva pestaña".into(),view:None,used:0});
+        }
+    }
+    if !tabs.is_empty(){current=tabs.len()-1;}
     let mut clock=0u64;
     let mut committed_urls: HashMap<u32,String>=tabs.iter().map(|tab|(tab.id,tab.url.clone())).collect();
     let active_url=tabs[current].url.clone();let active_id=tabs[current].id;
