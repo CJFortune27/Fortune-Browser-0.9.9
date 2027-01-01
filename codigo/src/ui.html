@@ -106,7 +106,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 @media(max-width:600px){.tab{max-width:145px;min-width:76px}.tab-title{max-width:105px}.settings-grid{grid-template-columns:125px minmax(130px,1fr)}}
 #downloadsButton{position:relative;overflow:visible;--download-progress:0%}
 #downloadsButton svg{width:16px;height:16px;display:block}
-#downloadsButton.has-active::after{content:"";position:absolute;inset:2px;border-radius:50%;border:2px solid transparent;border-top-color:var(--accent2);border-right-color:var(--accent2);transform:rotate(var(--download-angle,0deg));pointer-events:none}
+#downloadsButton.has-active::after{content:"";position:absolute;inset:2px;border-radius:50%;background:conic-gradient(var(--accent2) var(--download-progress),var(--line) 0);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px));mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px));pointer-events:none}
 #downloadBadge{position:absolute;right:-3px;top:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:9px;background:var(--accent);border:1px solid var(--bg);color:var(--on-accent);font-size:9px;line-height:12px;font-weight:700;text-align:center}
 #downloadBadge[hidden]{display:none}
 #downloadToast{position:fixed;top:5px;right:10px;z-index:4000;display:flex;flex-direction:column;gap:5px;pointer-events:none}
@@ -117,6 +117,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 #quickDownloadList{max-height:124px;overflow:auto}
 .quick-download-footer{display:flex;justify-content:flex-end;margin-top:7px}
 .download-speed{color:var(--muted);font-size:9px;white-space:nowrap}
+button:disabled,input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
+.icon-button svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button:focus-visible,.tab:focus-visible,#address:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.download-toast{transition:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 .busy::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
@@ -737,7 +740,7 @@ function renderDownloadChrome(entries){
   const known=active.filter(item=>Number(item.total)>0),total=known.reduce((sum,item)=>sum+Number(item.total),0);
   const received=known.reduce((sum,item)=>sum+Math.min(Number(item.received)||0,Number(item.total)),0);
   const progress=total>0?Math.round(received*100/total):0;
-  button.style.setProperty('--download-angle',Math.round(progress*3.6)+'deg');
+  button.style.setProperty('--download-progress',progress+'%');
   button.title=active.length?active.length+' descarga(s) activa(s)':'Descargas';
   if(previousDownloadStates){
     const prior=previousDownloadStates;
@@ -745,6 +748,7 @@ function renderDownloadChrome(entries){
       const old=prior.get(item.id);
       if(!old)showDownloadToast('Descarga iniciada: '+(item.name||'archivo'));
       else if((old==='En curso'||old==='Pausada')&&item.status==='Completada')showDownloadToast('Descarga completada: '+(item.name||'archivo'));
+      else if((old==='En curso'||old==='Pausada')&&item.status==='Cancelada')showDownloadToast('Descarga cancelada: '+(item.name||'archivo'));
       else if((old==='En curso'||old==='Pausada')&&(item.status==='Fallida'||item.status==='Interrumpida'))showDownloadToast('Descarga fallida: '+(item.name||'archivo'),true);
     }
   }
@@ -780,6 +784,7 @@ function keyOf(value){try{return JSON.stringify(value??null)}catch{return ''}}
 function render(data){
   const panel=data.panel||'';
   renderDownloadChrome(data.downloads||[]);
+  document.getElementById('downloadsButton').setAttribute('aria-expanded',String(panel==='downloads-quick'));
   const wa=document.getElementById('wa');if(wa.hidden!==(panel!=='wa'))wa.hidden=panel!=='wa';
   busy=data.loading||[];document.body.classList.toggle('loading',busy.includes(data.tabs[data.current]?.id));
   const themeKey=(data.theme||'wine')+'|'+(data.accent||'');
