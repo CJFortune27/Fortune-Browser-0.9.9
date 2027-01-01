@@ -54,6 +54,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 #shieldButton.panel-open{border-color:var(--accent2);background:color-mix(in srgb,var(--accent2) 12%,var(--surface2));box-shadow:0 0 0 2px color-mix(in srgb,var(--accent2) 12%,transparent)}
 #shieldButton #shieldMini{min-width:13px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
 #panel-wrap{padding:0 8px 8px;height:226px;position:relative;z-index:30}
+#panel-wrap:has(#downloadsPanel:not(.hidden)){height:clamp(258px,38vh,326px)}
 .panel{height:100%;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:10px 12px;overflow:auto;box-shadow:0 5px 16px rgba(0,0,0,.14)}
 .panel.hidden{display:none}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
@@ -165,6 +166,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
 
     /* Gestor de descargas: tarjetas compactas, legibles y coherentes con el tema activo. */
     #downloadsPanel{background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 96%,var(--accent) 4%),var(--surface))}
+    #downloadsPanel:not(.hidden){display:flex;flex-direction:column;min-height:0;overflow:hidden}
     #downloadsPanel .panel-head{margin-bottom:8px}
     #downloadsPanel .panel-title{display:flex;align-items:center;gap:8px;font-size:15px;letter-spacing:-.02em}
     #downloadsPanel .panel-title::before{content:"";width:25px;height:25px;flex:0 0 25px;border:1px solid color-mix(in srgb,var(--accent2) 35%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent2) 12%,var(--surface2));background-image:linear-gradient(transparent,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent2) 8%,transparent)}
@@ -172,7 +174,11 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     #downloadsPanel .download-toolbar button{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px;font-size:11px}
     #downloadsPanel .download-toolbar button svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
     #downloadsPanel .download-toolbar-note{color:var(--muted);font-size:10px;margin-left:auto}
-    #downloadsPanel .download-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:0 0 9px}
+    #downloadsPanel .download-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:0 0 8px}
+    #downloadsPanel .download-filters{display:flex;align-items:center;gap:7px;min-width:0;margin:0 0 8px}
+    #downloadsPanel .download-filters input{height:30px;flex:1 1 auto;min-width:80px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--text);font:inherit;font-size:11px}
+    #downloadsPanel .download-filters select{height:30px;flex:0 0 132px;min-width:0;padding:0 7px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--text);font:inherit;font-size:10px}
+    #downloadsPanel .download-filters input:focus,#downloadsPanel .download-filters select:focus{outline:2px solid color-mix(in srgb,var(--accent2) 45%,transparent);outline-offset:1px}
     #downloadsPanel .download-stat{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 9px;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--surface2) 88%,transparent)}
     #downloadsPanel .download-stat-icon{display:grid;place-items:center;width:25px;height:25px;flex:0 0 25px;border-radius:8px;background:color-mix(in srgb,var(--accent2) 12%,var(--surface));color:var(--accent2);font-size:15px;font-weight:700}
     #downloadsPanel .download-stat-icon.active{color:var(--accent2)}
@@ -183,7 +189,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     #downloadsPanel .download-stat-copy small{color:var(--muted);font-size:9px;white-space:nowrap}
     #downloadsPanel .download-list-heading{display:flex;align-items:center;justify-content:space-between;margin:0 2px 5px;color:var(--text);font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
     #downloadsPanel .download-list-heading span+span{color:var(--muted);font-size:9px;font-weight:500;letter-spacing:0;text-transform:none}
-    #downloadsPanel .entry-list{display:flex;flex-direction:column;gap:7px;max-height:138px;overflow:auto;padding:2px 3px 4px 0;overscroll-behavior:contain;scrollbar-width:thin}
+    #downloadsPanel .entry-list{display:flex;flex:1 1 auto;flex-direction:column;gap:7px;min-height:58px;max-height:none;overflow:auto;padding:2px 3px 4px 0;overscroll-behavior:contain;scrollbar-width:thin}
     #downloadsPanel .entry-row{display:grid;grid-template-columns:32px minmax(0,1fr) auto;grid-template-areas:"icon main status" "icon actions actions";align-items:center;gap:3px 9px;min-width:0;padding:8px 9px;border:1px solid color-mix(in srgb,var(--line) 88%,transparent);border-radius:9px;background:linear-gradient(115deg,color-mix(in srgb,var(--surface2) 96%,var(--accent) 4%),var(--surface2));box-shadow:0 2px 6px rgba(0,0,0,.07);transition:border-color .14s ease,background .14s ease,transform .14s ease}
     #downloadsPanel .entry-row:hover{border-color:color-mix(in srgb,var(--accent2) 38%,var(--line));transform:translateY(-1px)}
     #downloadsPanel .download-file-icon{grid-area:icon;display:grid;place-items:center;width:32px;height:34px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--muted)}
@@ -208,7 +214,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
     #downloadsPanel .download-empty-icon{display:grid;place-items:center;width:29px;height:29px;margin-bottom:2px;border-radius:9px;background:color-mix(in srgb,var(--accent2) 12%,var(--surface));color:var(--accent2);font-size:17px}
     #downloadsPanel .download-empty strong{font-size:11px}
     #downloadsPanel .download-empty small{font-size:9px;color:var(--muted)}
-    @media(max-width:520px){#downloadsPanel .download-toolbar-note{display:none}#downloadsPanel .download-overview{gap:4px}#downloadsPanel .download-stat{gap:5px;padding:5px 6px}#downloadsPanel .download-stat-icon{width:22px;height:22px;flex-basis:22px}#downloadsPanel .download-stat-copy small{font-size:8px}#downloadsPanel .entry-row{grid-template-columns:28px minmax(0,1fr);grid-template-areas:"icon main" "icon status" "icon actions"}#downloadsPanel .entry-status{justify-self:start;margin-top:2px}#downloadsPanel .entry-actions{grid-column:2;justify-content:flex-start}}
+    @media(max-width:520px){#downloadsPanel .download-toolbar-note{display:none}#downloadsPanel .download-overview{gap:4px}#downloadsPanel .download-stat{gap:5px;padding:5px 6px}#downloadsPanel .download-stat-icon{width:22px;height:22px;flex-basis:22px}#downloadsPanel .download-stat-copy small{font-size:8px}#downloadsPanel .download-filters{gap:5px}#downloadsPanel .download-filters select{flex-basis:112px}#downloadsPanel .entry-row{grid-template-columns:28px minmax(0,1fr);grid-template-areas:"icon main" "icon status" "icon actions"}#downloadsPanel .entry-status{justify-self:start;margin-top:2px}#downloadsPanel .entry-actions{grid-column:2;justify-content:flex-start}}
     @media(prefers-reduced-motion:reduce){#downloadsPanel .entry-row,#downloadsPanel .progress-fill{transition:none}}
 
 
@@ -444,6 +450,15 @@ body.private-mode #historyPanel{display:none!important}
           <span class="download-stat-icon failed">!</span>
           <span class="download-stat-copy"><strong id="downloadIssueCount">0</strong><small>Con incidencias</small></span>
         </div>
+      </div>
+      <div class="download-filters">
+        <input id="downloadSearch" type="search" placeholder="Buscar por nombre o ubicación…" aria-label="Buscar descargas">
+        <select id="downloadStatusFilter" aria-label="Filtrar descargas">
+          <option value="all">Todas</option>
+          <option value="active">En curso</option>
+          <option value="complete">Completadas</option>
+          <option value="issues">Con incidencias</option>
+        </select>
       </div>
       <div class="download-list-heading">
         <span>Actividad reciente</span>
@@ -1017,18 +1032,34 @@ function importBookmarksHtml(input){
 }
 function formatBytes(bytes){if(!Number.isFinite(bytes)||bytes<=0)return '0 B';const units=['B','KB','MB','GB','TB'];let value=bytes,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++}return value.toFixed(index===0?0:1)+' '+units[index]}
 const downloadSamples=new Map();
+let lastRenderedDownloads=[];
 function renderDownloads(entries,targetId='downloadList',limit=Infinity){
   const box=document.getElementById(targetId);if(!box)return;box.replaceChildren();
   const all=Array.isArray(entries)?entries:[];
+  if(targetId==='downloadList')lastRenderedDownloads=all;
   if(targetId==='downloadList'){
     const active=all.filter(item=>item.status==='En curso'||item.status==='Pausada'||item.canResume).length;
     const completed=all.filter(item=>item.status==='Completada').length;
     const issues=all.filter(item=>['Fallida','Interrumpida','Cancelada'].includes(item.status)).length;
     const setCount=(id,value)=>{const node=document.getElementById(id);if(node)node.textContent=String(value)};
     setCount('downloadActiveCount',active);setCount('downloadCompletedCount',completed);setCount('downloadIssueCount',issues);
-    setCount('downloadListCount',all.length+' '+(all.length===1?'archivo':'archivos'));
+
   }
-  const visible=all.slice(0,limit);
+  const searchValue=targetId==='downloadList'?(document.getElementById('downloadSearch')?.value||'').trim().toLowerCase():'';
+  const statusFilter=targetId==='downloadList'?(document.getElementById('downloadStatusFilter')?.value||'all'):'all';
+  const filtered=all.filter(item=>{
+    const active=item.status==='En curso'||item.status==='Pausada'||item.canResume;
+    const complete=item.status==='Completada';
+    const issue=['Fallida','Interrumpida','Cancelada'].includes(item.status);
+    const matchesStatus=statusFilter==='active'?active:statusFilter==='complete'?complete:statusFilter==='issues'?issue:true;
+    const searchable=[item.name,item.path,item.url].filter(Boolean).join(' ').toLowerCase();
+    return matchesStatus&&(!searchValue||searchable.includes(searchValue));
+  });
+  if(targetId==='downloadList'){
+    const count=filtered.length,node=document.getElementById('downloadListCount');
+    if(node)node.textContent=count+' de '+all.length+' archivos';
+  }
+  const visible=filtered.slice(0,limit);
   if(visible.length===0){
     const empty=document.createElement('div');empty.className=targetId==='downloadList'?'download-empty':'empty-state';
     if(targetId==='downloadList'){
@@ -1036,7 +1067,7 @@ function renderDownloads(entries,targetId='downloadList',limit=Infinity){
       const title=document.createElement('strong');title.textContent='Aún no hay descargas';
       const detail=document.createElement('small');detail.textContent='Los archivos que descargues aparecerán aquí.';
       empty.append(icon,title,detail);
-    }else{empty.textContent='Todavía no hay descargas.'}
+    }else{empty.textContent=all.length?'No hay descargas que coincidan con los filtros.':'Todavía no hay descargas.'}
     box.appendChild(empty);return;
   }
   visible.forEach(entry=>{
@@ -1086,6 +1117,8 @@ function renderDownloads(entries,targetId='downloadList',limit=Infinity){
     box.appendChild(row);
   });
 }
+document.getElementById('downloadSearch')?.addEventListener('input',()=>renderDownloads(lastRenderedDownloads));
+document.getElementById('downloadStatusFilter')?.addEventListener('change',()=>renderDownloads(lastRenderedDownloads));
 let previousDownloadStates=null;
 function showDownloadToast(message,failed=false){
   const host=document.getElementById('downloadToast');if(!host)return;
