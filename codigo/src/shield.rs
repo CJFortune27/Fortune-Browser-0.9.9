@@ -303,23 +303,62 @@ impl Shield {
         })
     }
 
-    /// Genera una inyección CSS cosmética para la página actual. Se aplica al
-    /// terminar la carga, sin crear un WebView o un proceso adicional.
+    /// Aplica reglas específicas y habilita una consulta incremental, acotada, de
+    /// clases e IDs genéricos. No permite que el documento ejecute comandos nativos.
     pub fn cosmetic_script(&self, page_url: &str) -> Option<String> {
-        if !self.on || self.is_excepted(page_url) {
-            return None;
-        }
+        if !self.on || self.is_excepted(page_url) { return None; }
         let resources = self.engine.url_cosmetic_resources(page_url);
         let mut selectors = resources.hide_selectors.into_iter().collect::<Vec<_>>();
         selectors.sort_unstable();
         let injected_script = resources.injected_script;
-        if selectors.is_empty() && injected_script.trim().is_empty() {
-            return None;
-        }
-        let selectors_json = serde_json::to_string(&selectors).ok()?;
-        Some(format!(
-            "(()=>{{const selectors={selectors_json};if(selectors.length){{const style=document.createElement('style');style.setAttribute('data-fortune-cosmetic','1');style.textContent=selectors.map(s=>s+'{{display:none!important}}').join('\\n');(document.head||document.documentElement).appendChild(style);}}}})();\n{injected_script}"
-        ))
+        let dynamic_probe = if resources.generichide { String::new() } else {
+            r#"
+(()=> {
+  if (window.__fortuneCosmeticProbe) return;
+  window.__fortuneCosmeticProbe = true;
+  const knownClasses=new Set(),knownIds=new Set(),pendingClasses=new Set(),pendingIds=new Set();
+  const valid=v=>typeof v==='string'&&v.length>0&&v.length<=80&&/^[A-Za-z0-9_:-]+$/.test(v);
+  const add=(value,known,pending)=>{for(const token of String(value||'').split(/\s+/)){if(valid(token)&&!known.has(token)&&known.size<5000){known.add(token);pending.add(token);}}};
+  const inspect=el=>{if(!el||el.nodeType!==1)return;add(typeof el.className==='string'?el.className:'',knownClasses,pendingClasses);add(el.id||'',knownIds,pendingIds);};
+  let timer=0;
+  const flush=()=>{timer=0;if(!window.ipc||!window.ipc.postMessage||(!pendingClasses.size&&!pendingIds.size))return;
+    const classes=[...pendingClasses].slice(0,96),ids=[...pendingIds].slice(0,96);
+    for(const v of classes)pendingClasses.delete(v);for(const v of ids)pendingIds.delete(v);
+    try{window.ipc.postMessage('cosmetic-probe '+JSON.stringify({classes,ids}));}catch(_){}
+    if(pendingClasses.size||pendingIds.size)timer=setTimeout(flush,220);
+  };
+  const schedule=()=>{if(!timer)timer=setTimeout(flush,160);};
+  const walker=document.createTreeWalker(document.documentElement||document,NodeFilter.SHOW_ELEMENT);
+  let scanned=0;if(document.documentElement)inspect(document.documentElement);
+  while(walker.nextNode()&&scanned++<1200)inspect(walker.currentNode);
+  const observer=new MutationObserver(records=>{for(const record of records){
+    if(record.type==='attributes')inspect(record.target);
+    for(const node of record.addedNodes||[]){if(node.nodeType!==1)continue;inspect(node);let count=0,child=document.createTreeWalker(node,NodeFilter.SHOW_ELEMENT);while(child.nextNode()&&count++<80)inspect(child.currentNode);}
+  }schedule();});
+  observer.observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']});schedule();
+})();
+"#.to_string()
+        };
+        if selectors.is_empty() && injected_script.trim().is_empty() && dynamic_probe.is_empty() { return None; }
+        let selectors_json=serde_json::to_string(&selectors).ok()?;
+        Some(format!("(()=>{{const selectors={selectors_json};if(selectors.length){{const style=document.createElement('style');style.id='fortune-cosmetic-static';style.textContent=selectors.map(s=>s+'{{display:none!important}}').join('\\n');(document.head||document.documentElement).appendChild(style);}}}})();\n{injected_script}\n{dynamic_probe}"))
+    }
+
+    /// Consulta filtros genéricos para lotes limitados provenientes de una página web.
+    pub fn dynamic_cosmetic_script(&self, page_url: &str, payload: &str) -> Option<String> {
+        if !self.on || self.is_excepted(page_url) || payload.len()>12_000 { return None; }
+        let value=serde_json::from_str::<serde_json::Value>(payload).ok()?;
+        let valid=|item:&serde_json::Value| item.as_str().filter(|v|!v.is_empty()&&v.len()<=80&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-:".contains(&b))).map(str::to_string);
+        let classes=value.get("classes").and_then(|v|v.as_array()).into_iter().flatten().filter_map(valid).take(96).collect::<Vec<_>>();
+        let ids=value.get("ids").and_then(|v|v.as_array()).into_iter().flatten().filter_map(valid).take(96).collect::<Vec<_>>();
+        if classes.is_empty()&&ids.is_empty(){return None}
+        let resources=self.engine.url_cosmetic_resources(page_url);
+        if resources.generichide{return None}
+        let mut selectors=self.engine.hidden_class_id_selectors(classes,ids,&resources.exceptions);
+        selectors.sort_unstable();selectors.dedup();
+        if selectors.is_empty(){return None}
+        let json=serde_json::to_string(&selectors).ok()?;
+        Some(format!("(()=>{{const s={json};let e=document.getElementById('fortune-cosmetic-dynamic');if(!e){{e=document.createElement('style');e.id='fortune-cosmetic-dynamic';(document.head||document.documentElement).appendChild(e);}}e.textContent+='\\n'+s.map(v=>v+'{{display:none!important}}').join('\\n');}})();"))
     }
 }
 

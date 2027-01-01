@@ -578,6 +578,7 @@ enum Msg {
     DownloadToast(String, bool),
     PermissionResult(String),
     ProcessFailed(u32),
+    CosmeticProbe(u32, String),
 }
 
 fn set_site_permission(
@@ -1544,6 +1545,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             proxy.clone(),
         );
         let page_pointer_proxy = proxy.clone();
+        let page_cosmetic_proxy = proxy.clone();
         let page_escape_proxy = proxy.clone();
         let page_popup_active = page_downloads_popup_active.clone();
         let page_proton_active = page_proton_popup_active.clone();
@@ -1561,12 +1563,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_browser_extensions_enabled(true)
             .with_initialization_script(DOWNLOADS_PAGE_DISMISS_SCRIPT)
             .with_ipc_handler(move |request| {
-                if request.into_body() == "downloads-page-pointerdown" {
-                    let _ = page_pointer_proxy.send_event(Msg::DownloadsPopupDismiss);
-                    let _ = page_pointer_proxy.send_event(Msg::ProtonDismiss);
-                    if page_shield_active.load(std::sync::atomic::Ordering::SeqCst) {
-                        let _ = page_pointer_proxy.send_event(Msg::Ui("panel-page-dismiss".into()));
-                    }
+                let body=request.into_body();
+                if body=="downloads-page-pointerdown" {
+                    let _=page_pointer_proxy.send_event(Msg::DownloadsPopupDismiss);
+                    let _=page_pointer_proxy.send_event(Msg::ProtonDismiss);
+                    if page_shield_active.load(std::sync::atomic::Ordering::SeqCst){let _=page_pointer_proxy.send_event(Msg::Ui("panel-page-dismiss".into()));}
+                } else if let Some(payload)=body.strip_prefix("cosmetic-probe ") {
+                    if payload.len()<=12_000 {let _=page_cosmetic_proxy.send_event(Msg::CosmeticProbe(id,payload.to_string()));}
                 }
             });
         if is_new_tab {
@@ -1839,6 +1842,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Msg::ProcessFailed(id) => {
                     loading.remove(&id);
                     if tabs.get(current).is_some_and(|tab|tab.id==id){let _=bar.evaluate_script("window.showProcessFailure?.()");}
+                }
+                Msg::CosmeticProbe(id,payload) => {
+                    if let Some(tab)=tabs.iter().find(|tab|tab.id==id) {
+                        if let (Some(view),Ok(shield))=(tab.view.as_ref(),state.try_borrow()) {
+                            if let Some(script)=shield.dynamic_cosmetic_script(&tab.url,&payload){let _=view.evaluate_script(&script);}
+                        }
+                    }
                 }
                 Msg::PermissionResult(payload) => {
                     let _ = bar.evaluate_script(&format!("window.permissionResult({payload})"));
