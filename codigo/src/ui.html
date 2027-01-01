@@ -42,7 +42,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 .address-suggestion[aria-selected=true],.address-suggestion:hover{background:var(--surface2);border-color:var(--line);color:var(--text)}
 .address-suggestion-main{min-width:0;flex:1;overflow:hidden}
 .address-suggestion-title{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.address-suggestion-url{font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.address-suggestion-url{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .profile-button{width:30px;min-width:30px;height:30px;min-height:30px;padding:0;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:var(--surface2);border:1px solid var(--line)}
 .profile-button img{width:100%;height:100%;object-fit:cover}
 #address::placeholder{color:var(--muted)}
@@ -51,7 +51,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 #shieldButton.enabled{background:var(--surface2);color:var(--good)}
 #shieldButton.disabled{color:var(--danger)}
 #shieldButton.panel-open{border-color:var(--accent2);background:color-mix(in srgb,var(--accent2) 12%,var(--surface2));box-shadow:0 0 0 2px color-mix(in srgb,var(--accent2) 12%,transparent)}
-#shieldButton #shieldMini{min-width:13px;text-align:center;font-size:10px;font-variant-numeric:tabular-nums}
+#shieldButton #shieldMini{min-width:13px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
 #panel-wrap{padding:0 8px 8px;height:226px;position:relative;z-index:30}
 .panel{height:100%;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:10px 12px;overflow:auto;box-shadow:0 5px 16px rgba(0,0,0,.14)}
 .panel.hidden{display:none}
@@ -62,11 +62,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:9px}
 .stat{background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
 .stat strong{display:block;font-size:19px;line-height:23px;font-variant-numeric:tabular-nums}
-.stat span{font-size:10px;color:var(--muted)}
+.stat span{font-size:11px;color:var(--muted)}
 .shield-tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:7px 0 9px}
 .primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .secondary{background:var(--surface2);border-color:var(--line)}
-.status{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid color-mix(in srgb,var(--good) 28%,var(--line));border-radius:20px;background:color-mix(in srgb,var(--good) 8%,var(--surface2));font-size:10px;color:var(--good);white-space:nowrap}
+.status{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid color-mix(in srgb,var(--good) 28%,var(--line));border-radius:20px;background:color-mix(in srgb,var(--good) 8%,var(--surface2));font-size:11px;color:var(--good);white-space:nowrap}
 .status::before{content:"";width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 13%,transparent)}
 .status.off{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 30%,var(--line));background:color-mix(in srgb,var(--danger) 8%,var(--surface2))}
 .status.paused{color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 34%,var(--line));background:color-mix(in srgb,var(--accent2) 9%,var(--surface2))}
@@ -79,53 +79,53 @@ button:focus-visible,input:focus-visible,select:focus-visible{border-color:var(-
 #shieldPanel .activity-kind{min-width:76px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 6px;border:1px solid var(--line);border-radius:5px;background:var(--surface);text-align:center}
 #shieldPanel .list-pill{background:color-mix(in srgb,var(--surface2) 82%,transparent)}
 .list-line{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0 8px}
-.list-pill{font-size:10px;color:var(--muted);padding:3px 7px;border-radius:20px;border:1px solid var(--line);background:var(--surface2)}
+.list-pill{font-size:11px;color:var(--muted);padding:3px 7px;border-radius:20px;border:1px solid var(--line);background:var(--surface2)}
 .activity-title{font-size:11px;font-weight:650;margin:7px 0 5px}
 #activity{display:flex;flex-direction:column;gap:4px;max-height:76px;overflow:auto}
-.activity-row{display:flex;gap:8px;align-items:center;min-width:0;padding:4px 7px;border-radius:6px;background:var(--surface2);font-size:10px}
-.activity-kind{color:var(--accent2);min-width:78px;text-transform:uppercase;font-size:9px}
+.activity-row{display:flex;gap:8px;align-items:center;min-width:0;padding:4px 7px;border-radius:6px;background:var(--surface2);font-size:11px}
+.activity-kind{color:var(--accent2);min-width:78px;text-transform:uppercase;font-size:11px}
 .activity-url{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .settings-grid{display:grid;grid-template-columns:170px minmax(180px,1fr);gap:10px 12px;align-items:center;max-width:560px}
 .settings-grid label{font-size:12px;color:var(--muted)}
 .settings-grid select{width:100%;height:33px}
 .find-input{height:30px;min-width:180px;flex:1;background:var(--surface2);border:1px solid var(--line);border-radius:7px;padding:0 10px}
-.settings-note{font-size:10px;color:var(--muted);margin-top:11px}
+.settings-note{font-size:11px;color:var(--muted);margin-top:11px}
 .profile-editor{display:grid;grid-template-columns:74px minmax(0,1fr);gap:10px 12px;align-items:center;max-width:560px}
 .profile-avatar-large{width:66px;height:66px;border-radius:50%;overflow:hidden;background:var(--surface2);border:1px solid var(--line);display:grid;place-items:center;font-size:22px;font-weight:700;color:var(--accent2)}
 .profile-avatar-large img{width:100%;height:100%;object-fit:cover}
 .profile-editor input[type=text]{width:100%;height:32px}
-.profile-google-note{font-size:10px;color:var(--muted);margin-top:8px}
-.profile-status{font-size:10px;color:var(--good);min-height:14px;margin-top:6px}
+.profile-google-note{font-size:11px;color:var(--muted);margin-top:8px}
+.profile-status{font-size:11px;color:var(--good);min-height:14px;margin-top:6px}
 .profile-list{display:grid;gap:6px;margin:9px 0;max-height:150px;overflow:auto}
 .profile-choice{display:flex;align-items:center;gap:9px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);min-width:0}
 .profile-choice.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface2))}
 .profile-choice img,.profile-choice .profile-initial{width:34px;height:34px;flex:0 0 34px;border-radius:50%;object-fit:cover;background:var(--surface);display:grid;place-items:center;font-weight:700;color:var(--accent2)}
-.profile-choice-main{min-width:0;flex:1;display:grid;gap:2px}.profile-choice-main b{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.profile-choice-main small{font-size:9px;color:var(--muted)}
-.profile-choice button{min-height:27px;padding:0 9px;font-size:10px}.profile-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0}.profile-editor-wrap{padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)}
+.profile-choice-main{min-width:0;flex:1;display:grid;gap:2px}.profile-choice-main b{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.profile-choice-main small{font-size:11px;color:var(--muted)}
+.profile-choice button{min-height:27px;padding:0 9px;font-size:11px}.profile-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0}.profile-editor-wrap{padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)}
 .panel-actions{display:flex;gap:6px;align-items:center;margin:2px 0 8px;flex-wrap:wrap}
 .entry-list{display:flex;flex-direction:column;gap:5px;max-height:142px;overflow:auto}
 .entry-row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;background:var(--surface2);border:1px solid var(--line);border-radius:7px}
 .entry-main{flex:1;min-width:0}
 .entry-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.entry-meta{font-size:9px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
-.entry-status{font-size:9px;color:var(--good);white-space:nowrap}
+.entry-meta{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.entry-status{font-size:11px;color:var(--good);white-space:nowrap}
 .entry-status.failed{color:var(--danger)}
 .progress-track{height:3px;background:var(--line);border-radius:8px;overflow:hidden;margin-top:5px}
 .progress-fill{height:100%;width:0;background:var(--accent);border-radius:8px}
 .entry-actions{display:flex;gap:4px;flex-shrink:0}
-.entry-actions button{min-height:24px;padding:0 7px;font-size:10px}
+.entry-actions button{min-height:24px;padding:0 7px;font-size:11px}
 .empty-state{font-size:11px;color:var(--muted);padding:10px 4px}
 @media(max-width:600px){.tab{max-width:145px;min-width:76px}.tab-title{max-width:105px}.settings-grid{grid-template-columns:125px minmax(130px,1fr)}}
 #downloadsButton{position:relative;overflow:visible;--download-progress:0%}
 #downloadsButton svg{width:16px;height:16px;display:block}
 #downloadsButton.has-active::after{content:"";position:absolute;inset:2px;border-radius:50%;background:conic-gradient(var(--accent2) var(--download-progress),var(--line) 0);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px));mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px));pointer-events:none}
-#downloadBadge{position:absolute;right:-3px;top:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:9px;background:var(--accent);border:1px solid var(--bg);color:var(--on-accent);font-size:9px;line-height:12px;font-weight:700;text-align:center}
+#downloadBadge{position:absolute;right:-3px;top:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:9px;background:var(--accent);border:1px solid var(--bg);color:var(--on-accent);font-size:11px;line-height:12px;font-weight:700;text-align:center}
 #downloadBadge[hidden]{display:none}
 #downloadToast{position:fixed;top:5px;right:10px;z-index:4000;display:flex;flex-direction:column;gap:5px;pointer-events:none}
 .download-toast{max-width:260px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);color:var(--text);box-shadow:0 5px 16px rgba(0,0,0,.22);font-size:11px;opacity:0;transform:translateY(-4px);transition:opacity .15s ease,transform .15s ease}
 .download-toast.visible{opacity:1;transform:translateY(0)}
 .download-toast.failed{border-color:var(--danger)}
-.download-speed{color:var(--muted);font-size:9px;white-space:nowrap}
+.download-speed{color:var(--muted);font-size:11px;white-space:nowrap}
 button:disabled,input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
 svg:not([width]){width:15px}svg:not([height]){height:15px}
 .icon-button svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -147,7 +147,7 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
 .permission-grid>label{font-size:11px;color:var(--muted)}
 .permission-control{display:flex;gap:6px;min-width:0}
 .permission-control select{flex:1;min-width:0;height:29px;font-size:11px}
-.permission-control button{min-height:29px;padding:0 10px;font-size:10px}
+.permission-control button{min-height:29px;padding:0 10px;font-size:11px}
 .permission-control select:disabled,.permission-control button:disabled{opacity:.45;cursor:not-allowed}
 #permissionFeedback{min-height:15px;margin-top:8px}
 @media(prefers-reduced-motion:reduce){.busy::before{animation:none}body.loading::after{animation:none;width:100%;opacity:.55;transform:none}.tab.enter,.panel:not(.hidden){animation:none}button,.tab,#address{transition:none}}
@@ -213,9 +213,9 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
       <div id="activity"><div class="subtle">Todavía no hay recursos bloqueados en esta navegación.</div></div>
     </section>
     <section id="profilePanel" class="panel hidden">
-      <div class="panel-head"><div><div class="panel-title">Tus perfiles</div><div class="subtle">Personaliza cómo te recibe Fortune Browser</div></div><button class="close-panel" onclick="s('panel')" title="Cerrar">×</button></div>
+      <div class="panel-head"><div><div class="panel-title">Identidad local</div><div class="subtle">Personaliza cómo te recibe Fortune Browser</div></div><button class="close-panel" onclick="s('panel')" title="Cerrar">×</button></div>
       <div id="profileList" class="profile-list"></div>
-      <div class="profile-toolbar"><span class="subtle">Identidades locales de este equipo</span><button class="secondary" id="profileNew">＋ Crear perfil</button></div>
+      <div class="profile-toolbar"><span class="subtle">Identidades visuales de este equipo</span><button class="secondary" id="profileNew">＋ Crear perfil</button></div>
       <div id="profileEditor" class="profile-editor-wrap">
         <div class="profile-editor">
           <div class="profile-avatar-large"><img id="profileAvatarPreview" alt="Foto de perfil" hidden><span id="profileAvatarFallback">P</span></div>
@@ -235,6 +235,9 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
       <div class="panel-head">
         <div><div class="panel-title">Ajustes básicos</div><div class="subtle">Personaliza Fortune Browser</div></div>
         <button class="close-panel" onclick="s('panel')" title="Cerrar">×</button>
+      </div>
+      <div class="panel-actions" style="margin:2px 0 10px">
+        <label for="restoreSession" class="subtle" style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="restoreSession" type="checkbox" onchange="s('setting restore_session '+(this.checked?'true':'false'))"> Restaurar pestañas al iniciar Fortune</label>
       </div>
       <div class="settings-grid">
         <label for="searchEngine">Buscador predeterminado</label>
@@ -816,6 +819,7 @@ function renderDownloads(entries,targetId='downloadList',limit=Infinity){
       actions.appendChild(makeButton('Abrir',()=>s('download-open',String(entry.id)),'secondary'));
       actions.appendChild(makeButton('Ubicar',()=>s('download-reveal',String(entry.id)),'secondary'));
     }else if(entry.status==='Fallida'||entry.status==='Interrumpida'){
+      actions.appendChild(makeButton('Reintentar',()=>s('download-retry',String(entry.id)),'secondary'));
       actions.appendChild(makeButton('Ubicar',()=>s('download-reveal',String(entry.id)),'secondary'));
     }
     row.append(actions);box.append(row);
@@ -929,6 +933,7 @@ function render(data){
   const search=data.search||'google',theme=data.theme||'wine';
   if(search!==lastSearch){lastSearch=search;const select=document.getElementById('searchEngine');if(document.activeElement!==select)select.value=search}
   if(theme!==lastSelectedTheme){lastSelectedTheme=theme;const select=document.getElementById('themeSelect');if(document.activeElement!==select)select.value=theme}
+  const restoreSession=document.getElementById('restoreSession');if(restoreSession&&document.activeElement!==restoreSession)restoreSession.checked=data.restoreSession!==false;
   let permissionOrigin='';
   try{const pageUrl=new URL(data.url||'');if(pageUrl.protocol==='http:'||pageUrl.protocol==='https:')permissionOrigin=pageUrl.origin}catch{}
   if(permissionOrigin!==lastSiteOrigin){
@@ -952,6 +957,17 @@ function render(data){
   if(panel==='bookmarks'){const k=keyOf(data.bookmarks||[]);if(k!==lastBookmarksKey){lastBookmarksKey=k;renderSimpleEntries('bookmarkList',data.bookmarks||[],'bookmarks')}}
   if(panel==='history'){const k=keyOf(data.history||[]);if(k!==lastHistoryKey){lastHistoryKey=k;renderSimpleEntries('historyList',data.history||[],'history')}}
 }
+window.showProcessFailure=()=>{
+  let banner=document.getElementById('processFailureBanner');
+  if(!banner){
+    banner=document.createElement('div');banner.id='processFailureBanner';banner.setAttribute('role','alert');
+    banner.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:5000;display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--danger);border-radius:10px;background:var(--surface);box-shadow:0 8px 26px rgba(0,0,0,.35);color:var(--text)';
+    const msg=document.createElement('span');msg.textContent='Una pestaña dejó de responder o se cerró inesperadamente.';
+    const reload=document.createElement('button');reload.className='primary';reload.textContent='Recargar pestaña';reload.onclick=()=>{banner.remove();s('reload')};
+    const close=document.createElement('button');close.className='secondary';close.textContent='×';close.title='Cerrar aviso';close.onclick=()=>banner.remove();
+    banner.append(msg,reload,close);document.body.append(banner);
+  }
+};
 </script>
 <aside id="wa" hidden><div id="waBox"><header><button id="waBack" title="Volver a conversaciones">‹</button><span id="waHeadPic" class="wa-avatar" hidden></span><b id="waName">WhatsApp</b><small id="waStatus">Cargando…</small><button id="waArchiveChat" title="Archivar" hidden>🗄</button><button id="waPerm" title="Permisos de WhatsApp">🔒</button><button id="waLogout" title="Cerrar sesión de WhatsApp" aria-label="Cerrar sesión de WhatsApp"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg></button><button onclick="s('panel')" title="Cerrar">×</button></header>
 <img id="waQr" alt="Código QR"><input id="waFind" placeholder="Buscar chat o contacto"><div id="waSections"><button id="waStatusBtn">◎ Estados</button><button id="waArchive" hidden></button></div><div id="waChats"></div><div id="waLog"><div id="waLogInner"></div></div><button id="waDown" title="Ir al final" hidden>↓</button><div id="waTransfers" hidden></div><div id="waAttachPreview" hidden><img id="waAttachThumb" alt=""><span id="waAttachName"></span><button id="waAttachRemove" title="Quitar adjunto">×</button></div><div id="waRec" hidden role="status"><i></i><span>Grabando</span><b id="waRecTime">0:00</b><button id="waRecCancel">Cancelar</button><button id="waRecSend">⏹ Enviar</button></div><footer><button id="waClip" title="Adjuntar">📎</button><input id="waSend" placeholder="Escribe un mensaje"><button id="waSendFile" title="Enviar adjunto" hidden>➤</button><button id="waMic" title="Grabar audio">🎤</button><input id="waFile" type="file" multiple hidden></footer><div id="waStatusView" hidden tabindex="0" role="dialog" aria-label="Estado"><div id="waStatusBars"></div><div class="wa-status-head"><span id="waStatusPic" class="wa-avatar"></span><span><b id="waStatusName"></b><small id="waStatusTime"></small></span><button id="waStatusClose" title="Cerrar">×</button></div><div id="waStatusBody"></div><div class="wa-status-nav"><button id="waStatusPrev">‹ Anterior</button><button id="waStatusNext">Siguiente ›</button></div></div><div id="waConfirm" hidden><div role="alertdialog" aria-modal="true" aria-labelledby="waConfirmTitle" aria-describedby="waConfirmText"><h2 id="waConfirmTitle">Cerrar sesión de WhatsApp</h2><p id="waConfirmText">Se cerrará la sesión de WhatsApp en Fortune Browser y se eliminarán los datos locales de conversaciones e historial. Esta operación no afecta a la cuenta de WhatsApp del teléfono.</p><footer-actions><button id="waConfirmCancel">Cancelar</button><button id="waConfirmOk">Cerrar sesión</button></footer-actions></div></div></div></aside>
@@ -965,7 +981,7 @@ function render(data){
 #waBox{height:100%;min-height:0;display:flex;flex-direction:column;background:var(--surface)}
 #waBox header{display:flex;flex:none;min-height:48px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--surface)}
 #waBox header b{font-size:13px;font-weight:650;white-space:nowrap}
-#waStatus{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:10px}
+#waStatus{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11px}
 #waBack{display:none;width:27px;min-width:27px;height:27px;min-height:27px;padding:0;font-size:20px;line-height:1;border-radius:7px}
 #waLogout,#waBox header button:last-child,#waArchiveChat{width:27px;min-width:27px;height:27px;min-height:27px;padding:0;font-size:15px}
 #waQr{display:none;width:min(260px,78%,42vh);max-height:42vh;object-fit:contain;flex:none;margin:auto;padding:8px;background:#fff;border-radius:8px;image-rendering:pixelated}
@@ -982,7 +998,7 @@ function render(data){
 .wa-row:hover,.wa-row:focus-visible{background:var(--surface2);transform:translateX(2px)}
 .wa-row-text{flex:1;min-width:0}.wa-row-text b,.wa-row-text small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .wa-row-text b{font-size:12px;font-weight:600}.wa-row-text small{font-size:11px;color:var(--muted);margin-top:3px}
-.wa-row-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:9px;color:var(--muted);white-space:nowrap}
+.wa-row-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:11px;color:var(--muted);white-space:nowrap}
 .wa-row-side em,#waBadge:not(:empty){background:#1b7f50;color:#fff;border-radius:9px;padding:1px 6px;font:600 10px "Segoe UI",sans-serif;white-space:nowrap}
 .wa-row-side em[hidden]{display:none}
 #waLog{display:none;flex:1;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;background:var(--bg)}
@@ -994,13 +1010,13 @@ function render(data){
 .wa-msg.me{align-self:flex-end;background:color-mix(in srgb,var(--accent) 24%,var(--surface));border-color:color-mix(in srgb,var(--accent) 50%,var(--line));border-radius:11px 11px 3px 11px}
 .wa-msg.new{animation:wa-msg-in .18s ease-out}
 .wa-msg div{white-space:pre-wrap}
-.wa-sender{display:block;font-size:10px;color:var(--accent2);margin-bottom:2px}
+.wa-sender{display:block;font-size:11px;color:var(--accent2);margin-bottom:2px}
 .wa-muted{font-style:italic;color:var(--muted)}
-.wa-msg>small{display:block;text-align:right;margin-top:4px;color:var(--muted);font-size:9px}
+.wa-msg>small{display:block;text-align:right;margin-top:4px;color:var(--muted);font-size:11px}
 .wa-msg>small.read{color:var(--accent2);font-weight:700}
 .wa-reactions{font-size:12px;margin-top:3px}
-.wa-day,.wa-system{flex:none;align-self:center;font-size:10px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:2px 9px;text-align:center;max-width:90%}
-.wa-more{flex:none;align-self:center;font-size:10px;margin:4px auto;background:var(--surface);border:1px solid var(--line)}
+.wa-day,.wa-system{flex:none;align-self:center;font-size:11px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:2px 9px;text-align:center;max-width:90%}
+.wa-more{flex:none;align-self:center;font-size:11px;margin:4px auto;background:var(--surface);border:1px solid var(--line)}
 .wa-empty{margin:auto;max-width:250px;text-align:center;color:var(--muted);font-size:11px;line-height:1.5;user-select:none}
 .wa-media{display:flex;flex-direction:column;gap:5px;min-width:150px}
 .wa-media img,.wa-media video{display:block;max-width:100%;max-height:250px;border-radius:7px;object-fit:contain;animation:wa-fade .2s ease-out}
@@ -1013,7 +1029,7 @@ function render(data){
 .wa-file-icon{font-size:24px}
 .wa-file-text{flex:1;min-width:0;font-size:11px}
 .wa-file-text b,.wa-file-text small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wa-file-text small,.wa-note{color:var(--muted);font-size:10px}
+.wa-file-text small,.wa-note{color:var(--muted);font-size:11px}
 .wa-note.error{color:var(--danger)}
 #waDown{position:absolute;right:14px;bottom:70px;width:32px;height:32px;border-radius:50%;background:var(--surface2);border:1px solid var(--accent2);z-index:2}
 #waBox{position:relative}
@@ -1056,8 +1072,8 @@ function render(data){
 #waViewerName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#eee}
 .wa-viewer-actions{display:flex;align-items:center;gap:7px}
 .wa-viewer-actions button{width:30px;min-width:30px;height:29px;min-height:29px;padding:0;background:#38313d;border:1px solid #504653;color:#fff;border-radius:7px}
-.wa-viewer-actions #waZoomReset{width:auto;padding:0 6px;font-size:10px}
-#waZoomValue{min-width:38px;text-align:center;font-size:10px;font-variant-numeric:tabular-nums;color:#c9c1cc}
+.wa-viewer-actions #waZoomReset{width:auto;padding:0 6px;font-size:11px}
+#waZoomValue{min-width:38px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums;color:#c9c1cc}
 #waViewerViewport{position:relative;flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none}
 #waViewerImage{display:block;width:100%;height:100%;object-fit:contain;user-select:none;transform-origin:center;transition:transform .14s ease-out}
 #waViewerViewport.zoomed{cursor:grab}
@@ -1077,7 +1093,7 @@ body.fs #wa,body.fs #waImageViewer{top:0}
 .wa-audio{display:flex;align-items:center;gap:7px;min-width:210px}
 .wa-audio input{flex:1;min-width:70px;min-height:18px;padding:0;background:transparent;accent-color:var(--accent2)}
 .wa-audio button{flex:none;width:30px;height:30px;padding:0;border-radius:50%;background:var(--surface);border:1px solid var(--line)}
-.wa-audio small{font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wa-audio small{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .wa-sticker{min-width:120px}
 .wa-sticker img{max-width:140px;max-height:140px}
 .wa-sticker-wait{width:110px;height:110px;display:grid;place-items:center;font-size:30px;text-align:center;color:var(--muted)}
@@ -1104,7 +1120,7 @@ body.fs #wa,body.fs #waImageViewer{top:0}
 @keyframes wa-progress{from{width:0}to{width:100%}}
 .wa-status-head{display:flex;align-items:center;gap:8px}
 .wa-status-head>span:nth-child(2){flex:1;min-width:0}
-.wa-status-head b,.wa-status-head small{display:block;font-size:12px}.wa-status-head small{font-size:10px;color:var(--muted)}
+.wa-status-head b,.wa-status-head small{display:block;font-size:12px}.wa-status-head small{font-size:11px;color:var(--muted)}
 #waStatusBody{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;overflow:auto}
 #waStatusBody img,#waStatusBody video{max-width:100%;max-height:100%;min-height:0;object-fit:contain}
 .wa-status-text{align-self:stretch;flex:1;display:flex;align-items:center;justify-content:center;padding:24px;border-radius:12px;color:#fff;font-size:17px;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;text-shadow:0 1px 3px rgba(0,0,0,.5)}

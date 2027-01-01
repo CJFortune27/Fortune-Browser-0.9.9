@@ -23,6 +23,65 @@ const NEW_TAB_URL: &str = "fortune://newtab";
 const MAX_WALLPAPER_DATA_URL: usize = 6 * 1024 * 1024;
 const PROTON_POPUP_URL: &str = "chrome-extension://jplgfhpmjnbigmhklmmbgecoobifkmpa/popup.html";
 
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent=path.parent().unwrap_or_else(||Path::new("."));
+    fs::create_dir_all(parent)?;
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let name=path.file_name().and_then(|v|v.to_str()).unwrap_or("fortune-data");
+    let temporary=parent.join(format!(".{name}.{}.{}.tmp",std::process::id(),stamp));
+    { let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&temporary)?; f.write_all(bytes)?; f.sync_all()?; }
+    #[cfg(target_os="windows")] {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name="kernel32")] extern "system" { fn MoveFileExW(a:*const u16,b:*const u16,flags:u32)->i32; }
+        let a:Vec<u16>=temporary.as_os_str().encode_wide().chain([0]).collect();
+        let b:Vec<u16>=path.as_os_str().encode_wide().chain([0]).collect();
+        if unsafe{MoveFileExW(a.as_ptr(),b.as_ptr(),0x1|0x8)}==0 {let e=std::io::Error::last_os_error();let _=fs::remove_file(&temporary);return Err(e);}
+        Ok(())
+    }
+    #[cfg(not(target_os="windows"))] {
+        match fs::rename(&temporary,path){Ok(())=>Ok(()),Err(e)=>{let _=fs::remove_file(&temporary);Err(e)}}
+    }
+}
+fn windows_downloads_directory(fallback:&Path)->PathBuf {
+    #[cfg(target_os="windows")] {
+        use std::{ffi::c_void,os::windows::ffi::OsStringExt};
+        #[repr(C)] struct Guid{data1:u32,data2:u16,data3:u16,data4:[u8;8]}
+        #[link(name="shell32")] extern "system" {fn SHGetKnownFolderPath(id:*const Guid,flags:u32,token:isize,path:*mut *mut u16)->i32;}
+        #[link(name="ole32")] extern "system" {fn CoTaskMemFree(p:*const c_void);}
+        const DOWNLOADS:Guid=Guid{data1:0x374DE290,data2:0x123F,data3:0x4565,data4:[0x91,0x64,0x39,0xC4,0x92,0x5E,0x46,0x7B]};
+        let mut raw:*mut u16=std::ptr::null_mut();
+        let hr=unsafe{SHGetKnownFolderPath(&DOWNLOADS,0,0,&mut raw)};
+        if hr>=0&&!raw.is_null(){let mut n=0;unsafe{while *raw.add(n)!=0{n+=1;}}let os=std::ffi::OsString::from_wide(unsafe{std::slice::from_raw_parts(raw,n)});unsafe{CoTaskMemFree(raw.cast());}let p=PathBuf::from(os);if p.is_absolute(){return p;}}
+        else if !raw.is_null(){unsafe{CoTaskMemFree(raw.cast());}}
+    }
+    #[cfg(not(target_os="windows"))] if let Some(home)=std::env::var_os("HOME").map(PathBuf::from){return home.join("Downloads");}
+    fallback.join("Downloads")
+}
+fn load_session(dir:&Path)->(Vec<(String,String)>,usize){
+    let Ok(raw)=fs::read_to_string(dir.join("session.json"))else{return(Vec::new(),0)};
+    let Ok(v)=serde_json::from_str::<serde_json::Value>(&raw)else{return(Vec::new(),0)};
+    let tabs=v.get("tabs").and_then(|v|v.as_array()).into_iter().flatten().filter_map(|item|{
+        let url=item.get("url")?.as_str()?.to_string();
+        if url!=NEW_TAB_URL&&!(url.starts_with("http://")||url.starts_with("https://")){return None}
+        let title=item.get("title").and_then(|v|v.as_str()).unwrap_or("Nueva pestaña").chars().take(240).collect();
+        Some((url,title))
+    }).take(64).collect::<Vec<_>>();
+    if tabs.is_empty(){return(Vec::new(),0)}
+    let current=(v.get("current").and_then(|v|v.as_u64()).unwrap_or(0) as usize).min(tabs.len()-1);
+    (tabs,current)
+}
+fn save_session(dir:&Path,tabs:&[Tab],current:usize){
+    let value=serde_json::json!({"version":1,"current":current.min(tabs.len().saturating_sub(1)),"tabs":tabs.iter().map(|t|serde_json::json!({"url":t.url,"title":t.title})).collect::<Vec<_>>()});
+    if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=atomic_write(&dir.join("session.json"),&bytes);}
+}
+fn browser_shortcut_command(key:u32,control:bool,shift:bool)->Option<String>{
+    if key==0x75&&!control{return Some("focus-address".into())}
+    if !control{return None}
+    match key{0x09=>Some(if shift{"tab-prev"}else{"tab-next"}.into()),0x54 if shift=>Some("reopen".into()),0x54=>Some("new".into()),0x57=>Some("close".into()),0x4C=>Some("focus-address".into()),0x44=>Some("bookmark-add".into()),0x4A=>Some("panel downloads".into()),0x52=>Some("reload".into()),0x31..=0x39=>Some(format!("tab-index {}",key-0x30)),_=>None}
+}
+
 #[derive(Clone)]
 struct Preferences {
     search: String,
@@ -32,6 +91,7 @@ struct Preferences {
     wallpaper_data_url: Option<String>,
     profile_name: String,
     profile_prompt_dismissed: bool,
+    restore_session: bool,
 }
 
 impl Default for Preferences {
@@ -45,6 +105,7 @@ impl Default for Preferences {
             wallpaper_data_url: None,
             profile_name: String::new(),
             profile_prompt_dismissed: false,
+            restore_session: true,
         }
     }
 }
@@ -74,6 +135,7 @@ impl Preferences {
                     prefs.profile_name = name.chars().take(40).collect::<String>().trim().to_string();
                 }
                 prefs.profile_prompt_dismissed = value.get("profile_prompt_dismissed").and_then(|v| v.as_bool()).unwrap_or(false);
+                prefs.restore_session = value.get("restore_session").and_then(|v| v.as_bool()).unwrap_or(true);
             }
         }
         let wallpaper_path = data_dir.join("wallpaper.data-url");
@@ -92,13 +154,14 @@ impl Preferences {
             "accent": self.accent,
             "profile_name": self.profile_name,
             "profile_prompt_dismissed": self.profile_prompt_dismissed,
+            "restore_session": self.restore_session,
         });
         if let Ok(bytes) = serde_json::to_vec_pretty(&value) {
-            let _ = fs::write(data_dir.join("settings.json"), bytes);
+            let _ = atomic_write(&data_dir.join("settings.json"), &bytes);
         }
         let wallpaper_path = data_dir.join("wallpaper.data-url");
         if let Some(wallpaper) = &self.wallpaper_data_url {
-            let _ = fs::write(wallpaper_path, wallpaper);
+            let _ = atomic_write(&wallpaper_path, wallpaper.as_bytes());
         } else {
             let _ = fs::remove_file(wallpaper_path);
         }
@@ -514,6 +577,7 @@ enum Msg {
     DownloadProgress(u64, u64, u64),
     DownloadToast(String, bool),
     PermissionResult(String),
+    ProcessFailed(u32),
 }
 
 fn set_site_permission(
@@ -704,16 +768,7 @@ impl BrowserData {
             "visits": record.visits,
         })).collect::<Vec<_>>();
         let Ok(bytes) = serde_json::to_vec_pretty(&value) else { return; };
-        let temporary = path.with_extension("json.tmp");
-        if fs::write(&temporary, bytes).is_err() {
-            return;
-        }
-
-        // El temporal está junto al destino: rename sustituye el archivo
-        // existente sin borrarlo antes ni necesitar un respaldo manual.
-        if fs::rename(&temporary, path).is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
+        let _ = atomic_write(path, &bytes);
     }
 
     fn visit(&mut self, url: &str, title: &str) {
@@ -801,8 +856,7 @@ struct DownloadStore {
 impl DownloadStore {
     fn load(data_dir: &Path) -> Self {
         let history_path = data_dir.join("downloads.json");
-        let downloads_dir = std::env::var("USERPROFILE")
-            .map(PathBuf::from).unwrap_or_else(|_| data_dir.to_path_buf()).join("Downloads");
+        let downloads_dir = windows_downloads_directory(data_dir);
         let mut entries = VecDeque::new();
         if let Ok(raw) = fs::read_to_string(&history_path) {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -902,7 +956,7 @@ impl DownloadStore {
             "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "status": entry.status,
             "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes, "can_resume": entry.can_resume,
         })).collect::<Vec<_>>();
-        if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = fs::write(&self.history_path, bytes); }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = atomic_write(&self.history_path, &bytes); }
     }
 
     fn snapshot(&self) -> Vec<serde_json::Value> {
@@ -931,6 +985,8 @@ impl DownloadStore {
     fn has_active_for_tab(&self, tab_id: u32) -> bool {
         self.entries.iter().any(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume))
     }
+    fn has_active(&self) -> bool { self.entries.iter().any(|entry| entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume) }
+    fn url_for(&self, id: u64) -> Option<String> { self.entries.iter().find(|entry| entry.id == id).map(|entry| entry.url.clone()) }
 
     fn register_operation(&mut self, id: u64, operation: ICoreWebView2DownloadOperation) {
         self.operations.insert(id, operation);
@@ -1120,12 +1176,20 @@ fn open_downloads_folder(downloads_dir: &Path) {
 }
 
 fn reveal_download(path: &Path) {
-    if path.exists() {
-        let select_arg = format!("/select,{}", path.display());
-        let _ = Command::new("explorer.exe").arg(select_arg).spawn();
-    } else {
-        if let Some(parent) = path.parent() { open_downloads_folder(parent); }
+    if path.exists(){let select_arg=format!("/select,{}",path.display());let _=Command::new("explorer.exe").arg(select_arg).spawn();}
+    else if let Some(parent)=path.parent(){open_downloads_folder(parent);}
+}
+fn confirm_open_download(path:&Path)->bool{
+    let ext=path.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(),"exe"|"msi"|"bat"|"cmd"|"ps1"|"com"|"scr"|"reg"){return true}
+    #[cfg(target_os="windows")]{
+        use std::ffi::c_void;
+        #[link(name="user32")]extern "system"{fn MessageBoxW(owner:*mut c_void,text:*const u16,caption:*const u16,kind:u32)->i32;}
+        let text:Vec<u16>=format!("Vas a abrir un archivo ejecutable o de comandos:\n{}\n\nÁbrelo solo si confías en su origen.",path.file_name().unwrap_or_default().to_string_lossy()).encode_utf16().chain([0]).collect();
+        let caption:Vec<u16>="Advertencia de seguridad — Fortune Browser".encode_utf16().chain([0]).collect();
+        return unsafe{MessageBoxW(std::ptr::null_mut(),text.as_ptr(),caption.as_ptr(),0x24|0x100)}==6;
     }
+    #[cfg(not(target_os="windows"))]{false}
 }
 
 fn search_home(_search: &str) -> &'static str {
@@ -1541,37 +1605,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             })
             .build_as_child(parent)?;
 
-        // Escape en la página cierra el desplegable solo cuando está abierto.
+        // Atajos nativos: también funcionan con el foco dentro del documento WebView2.
         unsafe {
-            let controller = page.controller();
-            let download_popup_active = page_popup_active.clone();
-            let proton_active = page_proton_active.clone();
-            let shield_active = page_shield_panel_active.clone();
-            let mut escape_token = Default::default();
-            let escape_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
-                let Some(args) = args else { return Ok(()) };
-                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
-                let mut key = 0u32;
-                unsafe {
-                    args.KeyEventKind(&mut kind)?;
-                    args.VirtualKey(&mut key)?;
+            #[link(name="user32")]
+            extern "system" {fn GetKeyState(key:i32)->i16;}
+            let controller=page.controller();
+            let downloads_active=page_popup_active.clone();let proton_active=page_proton_active.clone();let shield_active=page_shield_panel_active.clone();
+            let command_proxy=page_escape_proxy.clone();let mut token=Default::default();
+            let handler=AcceleratorKeyPressedEventHandler::create(Box::new(move|_,args|{
+                let Some(args)=args else{return Ok(())};let mut kind=COREWEBVIEW2_KEY_EVENT_KIND::default();let mut key=0u32;
+                unsafe{args.KeyEventKind(&mut kind)?;args.VirtualKey(&mut key)?;}
+                if kind!=COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN{return Ok(())}
+                if key==0x1B {
+                    let d=downloads_active.load(std::sync::atomic::Ordering::SeqCst);let p=proton_active.load(std::sync::atomic::Ordering::SeqCst);let s=shield_active.load(std::sync::atomic::Ordering::SeqCst);
+                    if d||p||s{unsafe{args.SetHandled(true)?;}if d{let _=command_proxy.send_event(Msg::DownloadsPopupDismiss);}if p{let _=command_proxy.send_event(Msg::ProtonDismiss);}if s{let _=command_proxy.send_event(Msg::Ui("panel-page-dismiss".into()));}return Ok(())}
                 }
-                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
-                    let close_downloads = download_popup_active.load(std::sync::atomic::Ordering::SeqCst);
-                    let close_proton = proton_active.load(std::sync::atomic::Ordering::SeqCst);
-                    let close_shield = shield_active.load(std::sync::atomic::Ordering::SeqCst);
-                    if close_downloads || close_proton || close_shield {
-                        unsafe { args.SetHandled(true)?; }
-                        if close_downloads { let _ = page_escape_proxy.send_event(Msg::DownloadsPopupDismiss); }
-                        if close_proton { let _ = page_escape_proxy.send_event(Msg::ProtonDismiss); }
-                        if close_shield { let _ = page_escape_proxy.send_event(Msg::Ui("panel-page-dismiss".into())); }
-                    }
-                }
+                let ctrl=unsafe{GetKeyState(0x11)<0};let shift=unsafe{GetKeyState(0x10)<0};
+                if let Some(command)=browser_shortcut_command(key,ctrl,shift){unsafe{args.SetHandled(true)?;}let _=command_proxy.send_event(Msg::Ui(command));}
                 Ok(())
             }));
-            let _ = controller.add_AcceleratorKeyPressed(&escape_handler, &mut escape_token);
+            let _=controller.add_AcceleratorKeyPressed(&handler,&mut token);
         }
 
+        unsafe {
+            let failure_proxy=proxy.clone();
+            let handler=webview2_com::ProcessFailedEventHandler::create(Box::new(move|_,_|{let _=failure_proxy.send_event(Msg::ProcessFailed(id));Ok(())}));
+            let mut token=0i64;let _=page.webview().add_ProcessFailed(&handler,&mut token);
+        }
         shield::attach(
             &page.environment(),
             &page.webview(),
@@ -1591,16 +1651,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let home = search_home(&preferences.borrow().search).to_string();
-    let mut tabs = vec![Tab {
-        id: 0,
-        url: home.clone(),
-        title: "Nueva pestaña".into(),
-        view: None,
-        used: 0,
-    }];
-    tabs[0].view = Some(make_tab(&window, 0, &home, body)?);
-    let mut detached_download_tabs: Vec<(u32, WebView)> = Vec::new();
-    let (mut current, mut next_id, mut clock) = (0usize, 1u32, 0u64);
+    let restored = if preferences.borrow().restore_session { load_session(&data_dir) } else { (Vec::new(),0) };
+    let mut tabs = if restored.0.is_empty() {
+        vec![Tab{id:0,url:home.clone(),title:"Nueva pestaña".into(),view:None,used:0}]
+    } else {
+        restored.0.into_iter().enumerate().map(|(i,(url,title))|Tab{id:i as u32,url,title,view:None,used:0}).collect::<Vec<_>>()
+    };
+    let mut current=restored.1.min(tabs.len().saturating_sub(1));
+    let mut next_id=tabs.iter().map(|t|t.id).max().unwrap_or(0).saturating_add(1);
+    let mut clock=0u64;
+    let active_url=tabs[current].url.clone();let active_id=tabs[current].id;
+    tabs[current].view=Some(make_tab(&window,active_id,&active_url,body)?);
+    let mut detached_download_tabs:Vec<(u32,WebView)>=Vec::new();
+    let mut closed_tabs:Vec<(String,String)>=Vec::new();
     let mut panel = {
         let prefs = preferences.borrow();
         if prefs.profile_name.is_empty() && !prefs.profile_prompt_dismissed { "profile".to_string() } else { String::new() }
@@ -1651,9 +1714,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                windows.clear();
-                *control_flow = ControlFlow::Exit;
-                return;
+                if downloads.borrow().has_active() {
+                    #[cfg(target_os = "windows")]
+                    {
+                        use std::ffi::c_void;
+                        #[link(name = "user32")]
+                        extern "system" { fn MessageBoxW(owner: *mut c_void,text: *const u16,caption: *const u16,kind:u32)->i32; }
+                        let text:Vec<u16>="Hay descargas activas o pausadas. Si cierras Fortune, pueden interrumpirse. ¿Deseas salir de todos modos?".encode_utf16().chain([0]).collect();
+                        let caption:Vec<u16>="Fortune Browser".encode_utf16().chain([0]).collect();
+                        let answer=unsafe{MessageBoxW(window.hwnd() as *mut c_void,text.as_ptr(),caption.as_ptr(),0x24|0x100)};
+                        if answer!=6{return;}
+                    }
+                }
+                if preferences.borrow().restore_session { save_session(&data_dir,&tabs,current); }
+                else { let _=fs::remove_file(data_dir.join("session.json")); }
+                windows.clear();*control_flow=ControlFlow::Exit;return;
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
                 // En Windows una ventana minimizada informa un área cliente de 0×0.
@@ -1760,6 +1835,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     current = tabs.len() - 1;
                     panel.clear();
                     update_bounds(&window, &bar, &tabs, current, false);
+                }
+                Msg::ProcessFailed(id) => {
+                    loading.remove(&id);
+                    if tabs.get(current).is_some_and(|tab|tab.id==id){let _=bar.evaluate_script("window.showProcessFailure?.()");}
                 }
                 Msg::PermissionResult(payload) => {
                     let _ = bar.evaluate_script(&format!("window.permissionResult({payload})"));
@@ -2162,7 +2241,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Ok(id) = argument.parse::<u64>() {
                                 if let Some(path) = downloads.borrow().path_for(id) {
                                     if command == "download-reveal" { reveal_download(&path); }
-                                    else if path.exists() { let _ = Command::new("explorer.exe").arg(&path).spawn(); }
+                                    else if path.exists() && confirm_open_download(&path) { let _ = Command::new("explorer.exe").arg(&path).spawn(); }
                                 }
                             }
                         }
@@ -2233,14 +2312,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         "new" => {
-                            let id = next_id;
-                            next_id = next_id.saturating_add(1);
-                            let home = search_home(&preferences.borrow().search).to_string();
-                            tabs.push(Tab { id, url: home, title: "Nueva pestaña".into(), view: None, used: 0 });
-                            current = tabs.len() - 1;
-                            panel.clear();
-                            layout_changed = true;
+                            let id=next_id;next_id=next_id.saturating_add(1);let home=search_home(&preferences.borrow().search).to_string();
+                            tabs.push(Tab{id,url:home,title:"Nueva pestaña".into(),view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;
                         }
+                        "reopen" => {
+                            if let Some((url,title))=closed_tabs.pop(){let id=next_id;next_id=next_id.saturating_add(1);tabs.push(Tab{id,url,title,view:None,used:0});current=tabs.len()-1;panel.clear();layout_changed=true;}
+                        }
+                        "focus-address" => {let _=bar.evaluate_script("(()=>{const input=document.getElementById('address');input?.focus();input?.select()})()");return;}
+                        "tab-next" => {if !tabs.is_empty(){current=(current+1)%tabs.len();panel.clear();layout_changed=true;}}
+                        "tab-prev" => {if !tabs.is_empty(){current=(current+tabs.len()-1)%tabs.len();panel.clear();layout_changed=true;}}
+                        "tab-index" => {if let Ok(i)=argument.parse::<usize>(){if (1..=tabs.len()).contains(&i){current=i-1;panel.clear();layout_changed=true;}}}
+                        "download-retry" => {if let Ok(id)=argument.parse::<u64>(){if let Some(url)=downloads.borrow().url_for(id){if let Some(view)=tabs[current].view.as_ref(){let _=view.load_url(&url);}panel.clear();layout_changed=true;}}}
                         "tab" => {
                             if let Ok(index) = argument.parse::<usize>() {
                                 if index < tabs.len() {
@@ -2255,6 +2337,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     shield.remove_page(id);
                                 }
                                 let removed_tab = tabs.remove(index);
+                                closed_tabs.push((removed_tab.url.clone(),removed_tab.title.clone()));
+                                if closed_tabs.len()>32{closed_tabs.remove(0);}
                                 if downloads.borrow().has_active_for_tab(id) {
                                     if let Some(view) = removed_tab.view {
                                         // Silencia audio global y pausa los elementos multimedia HTML5,
@@ -2383,6 +2467,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "setting" => {
                             if let Some((key, value)) = argument.split_once(' ') {
                                 match key {
+                                    "restore_session" if value=="true"||value=="false"=>{
+                                        let mut prefs=preferences.borrow_mut();prefs.restore_session=value=="true";prefs.save(&data_dir);
+                                        if !prefs.restore_session{let _=fs::remove_file(data_dir.join("session.json"));}
+                                    }
                                     "search" if ["google", "bing", "duckduckgo", "startpage", "ecosia", "brave"].contains(&value) => {
                                         let mut prefs = preferences.borrow_mut();
                                         prefs.search = value.to_string();
@@ -2511,6 +2599,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "accent": &preferences.accent,
             "search": &preferences.search,
             "wallpaperSet": preferences.wallpaper_data_url.is_some(),
+            "restoreSession": preferences.restore_session,
             "profileName": &preferences.profile_name,
             "profileAvatar": data_dir.join("profile-avatar.webp").exists(),
             "profiles": profiles_snapshot,
