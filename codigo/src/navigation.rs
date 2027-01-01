@@ -41,7 +41,6 @@ pub fn command_line_urls() -> Vec<String> {
         .collect()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
