@@ -1,9 +1,10 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
-mod shield;
 mod navigation;
+mod shield;
 mod storage;
 
+use navigation::{browser_shortcut_command, command_line_urls};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -13,6 +14,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+use storage::{build_history_suggestions, BrowserData, PageRecord, MAX_HISTORY_SUGGESTIONS};
 #[cfg(target_os = "windows")]
 use tao::platform::windows::WindowExtWindows;
 use tao::{
@@ -23,8 +25,6 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use navigation::{browser_shortcut_command, command_line_urls};
-use storage::{build_history_suggestions, BrowserData, PageRecord, MAX_HISTORY_SUGGESTIONS};
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
     ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
@@ -351,7 +351,6 @@ fn save_session(dir: &Path, tabs: &[Tab], current: usize) {
         let _ = atomic_write(&dir.join("session.json"), &bytes);
     }
 }
-
 
 #[derive(Clone)]
 struct Preferences {
