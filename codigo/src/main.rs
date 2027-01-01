@@ -13,7 +13,7 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use webview2_com::{AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, ClearBrowsingDataCompletedHandler, Microsoft::Web::WebView2::Win32::*};
 use windows_core::{Interface, PCWSTR, PWSTR, BOOL};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
@@ -1206,6 +1206,16 @@ fn reveal_download(path: &Path) {
     if path.exists(){let select_arg=format!("/select,{}",path.display());let _=Command::new("explorer.exe").arg(select_arg).spawn();}
     else if let Some(parent)=path.parent(){open_downloads_folder(parent);}
 }
+
+fn clear_selected_webview_data(view: &WebView, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS) -> windows_core::Result<()> {
+    unsafe {
+        let core=view.webview().cast::<ICoreWebView2_13>()?;
+        let profile=core.Profile()?.cast::<ICoreWebView2Profile2>()?;
+        let completed=ClearBrowsingDataCompletedHandler::create(Box::new(move |_| Ok(())));
+        profile.ClearBrowsingData(kinds,&completed)
+    }
+}
+
 fn confirm_open_download(path:&Path)->bool{
     let ext=path.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase();
     if !matches!(ext.as_str(),"exe"|"msi"|"bat"|"cmd"|"ps1"|"com"|"scr"|"reg"){return true}
@@ -2285,9 +2295,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "history-clear" => {
                             if let Ok(mut data) = browser_data.try_borrow_mut() { data.clear_history(); }
                         }
+                        "clear-selected" => {
+                            if let Ok(options)=serde_json::from_str::<serde_json::Value>(argument) {
+                                let clear_history=options.get("history").and_then(|v|v.as_bool()).unwrap_or(false);
+                                let clear_cookies=options.get("cookies").and_then(|v|v.as_bool()).unwrap_or(false);
+                                let clear_cache=options.get("cache").and_then(|v|v.as_bool()).unwrap_or(false);
+                                let clear_downloads=options.get("downloads").and_then(|v|v.as_bool()).unwrap_or(false);
+                                let mut kinds=COREWEBVIEW2_BROWSING_DATA_KINDS::default();
+                                if clear_history { kinds|=COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; }
+                                if clear_cookies { kinds|=COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES; }
+                                if clear_cache { kinds|=COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE|COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE; }
+                                if kinds.0!=0 {
+                                    if let Some(view)=tabs[current].view.as_ref() {
+                                        if clear_selected_webview_data(view,kinds).is_err() {
+                                            let _=bar.evaluate_script("window.showToast?.('No se pudieron borrar todos los datos del sitio','error')");
+                                        }
+                                    }
+                                }
+                                if clear_history { if let Ok(mut data)=browser_data.try_borrow_mut(){data.clear_history();} }
+                                if clear_downloads { if let Ok(mut store)=downloads.try_borrow_mut(){store.clear_finished();} let _=ui_proxy.send_event(Msg::DownloadsChanged); }
+                                let _=bar.evaluate_script("window.showToast?.('Datos seleccionados eliminados','success')");
+                            }
+                        }
                         "clear-data" => {
-                            if let Some(view) = tabs[current].view.as_ref() { let _ = view.clear_all_browsing_data(); }
-                            if let Ok(mut data) = browser_data.try_borrow_mut() { data.clear_history(); }
+                            let kinds=COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES|COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE|COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE|COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY;
+                            if let Some(view)=tabs[current].view.as_ref(){let _=clear_selected_webview_data(view,kinds);}
+                            if let Ok(mut data)=browser_data.try_borrow_mut(){data.clear_history();}
                         }
                         "download-folder" => {
                             let dir = downloads.borrow().downloads_dir.clone();

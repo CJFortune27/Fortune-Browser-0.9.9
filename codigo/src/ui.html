@@ -151,6 +151,12 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
 .permission-control select:disabled,.permission-control button:disabled{opacity:.45;cursor:not-allowed}
 #permissionFeedback{min-height:15px;margin-top:8px}
 @media(prefers-reduced-motion:reduce){.busy::before{animation:none}body.loading::after{animation:none;width:100%;opacity:.55;transform:none}.tab.enter,.panel:not(.hidden){animation:none}button,.tab,#address{transition:none}}
+
+    .clear-data-options{margin:12px 0;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);font-size:12px}
+    .clear-data-options summary{cursor:pointer;font-weight:600}
+    .clear-data-grid{display:grid;grid-template-columns:1fr;gap:8px;margin:10px 0}
+    .clear-data-grid label{display:flex;align-items:center;gap:8px;color:var(--text);font-size:11px}
+    .clear-data-options button{margin-top:4px}
 </style>
 </head>
 <body data-theme="wine">
@@ -305,7 +311,16 @@ body.loading::after{content:"";position:fixed;z-index:1001;top:0;left:0;height:2
         <button class="secondary" onclick="s('icon-reset')">Restablecer icono</button>
         <span id="iconState" class="subtle">Icono original</span>
       </div>
-      <div class="panel-actions"><button class="secondary" onclick="if(confirm('Se borrarán cookies, caché y datos de sitios. Los marcadores y las descargas se conservarán. ¿Continuar?'))s('clear-data')">Borrar cookies y datos de navegación</button></div>
+      <details class="clear-data-options">
+        <summary>Elegir qué datos borrar</summary>
+        <div class="clear-data-grid">
+          <label><input id="clearHistory" type="checkbox" checked> Historial de navegación</label>
+          <label><input id="clearCookies" type="checkbox"> Cookies y sesiones iniciadas</label>
+          <label><input id="clearCache" type="checkbox"> Caché y almacenamiento temporal</label>
+          <label><input id="clearDownloads" type="checkbox"> Historial de descargas (no elimina los archivos)</label>
+        </div>
+        <button class="secondary" onclick="(()=>{const options={history:!!document.getElementById('clearHistory')?.checked,cookies:!!document.getElementById('clearCookies')?.checked,cache:!!document.getElementById('clearCache')?.checked,downloads:!!document.getElementById('clearDownloads')?.checked};if(!Object.values(options).some(Boolean)){alert('Selecciona al menos una categoría.');return;}if(confirm('Se eliminarán solo las categorías seleccionadas. ¿Continuar?'))s('clear-selected',JSON.stringify(options));})()">Borrar seleccionados</button>
+      </details>
       <div class="settings-note">El fondo se muestra en las nuevas pestañas. Se aceptan PNG, JPG y WebP de hasta 4 MB. El icono cambia la ventana y la barra de tareas; el icono incrustado dentro del archivo EXE solo cambia al recompilar. Los cambios se guardan automáticamente.</div>
     </section>
     <section id="downloadsPanel" class="panel hidden">
