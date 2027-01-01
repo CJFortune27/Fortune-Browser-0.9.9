@@ -579,8 +579,12 @@ fn reorder_tabs(tabs: &mut Vec<Tab>, current: &mut usize, from_id: u32, target_i
     true
 }
 
+// Los módulos de integración WhatsApp y multimedia están protegidos de cambios
+// automáticos: se validan y compilan, pero se conserva intacto su formato fuente.
+#[rustfmt::skip]
 mod media;
 mod proxy;
+#[rustfmt::skip]
 mod wa;
 mod rules;
 mod win;

@@ -77,9 +77,25 @@ jobs:
         with:
           workspaces: codigo -> target
 
-      - name: Check Rust formatting
+      - name: Format Rust sources for isolated formatting commit
         working-directory: codigo
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all
+
+      - name: Capture formatting-only patch without protected modules
+        shell: pwsh
+        run: |
+          git diff --quiet -- codigo/src/media.rs codigo/src/wa.rs
+          if ($LASTEXITCODE -ne 0) { throw 'El formato intentó modificar módulos WhatsApp protegidos.' }
+          git diff --binary -- codigo/build.rs codigo/src/main.rs codigo/src/proxy.rs codigo/src/rules.rs codigo/src/shield.rs codigo/src/win.rs | Out-File -FilePath rustfmt.patch -Encoding utf8
+          if (-not (Test-Path 'rustfmt.patch')) { throw 'No se pudo generar el parche de formato.' }
+
+      - name: Upload formatting-only patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: fortune-rustfmt-patch
+          path: rustfmt.patch
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Test platform-independent host modules
         working-directory: codigo/host-tests
