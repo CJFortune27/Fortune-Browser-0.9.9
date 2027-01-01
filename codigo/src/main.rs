@@ -13,8 +13,8 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use url::{form_urlencoded, Url};
-use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
-use windows_core::{Interface, PCWSTR, PWSTR};
+use webview2_com::{AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, HistoryChangedEventHandler, SourceChangedEventHandler, SetPermissionStateCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+use windows_core::{Interface, PCWSTR, PWSTR, BOOL};
 use wry::{WebViewBuilderExtWindows, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
 const BAR: f64 = 78.0;
@@ -508,7 +508,8 @@ enum Msg {
     Open(String),
     Count,
     DownloadsChanged,
-    DownloadFinished(u32, String, Option<PathBuf>, bool),
+    DownloadStateChanged(u64, String, Option<PathBuf>, u64, u64, bool),
+    DownloadProgress(u64, u64, u64),
     DownloadToast(String, bool),
     PermissionResult(String),
 }
@@ -783,6 +784,8 @@ struct DownloadEntry {
     status: String,
     received_bytes: u64,
     total_bytes: u64,
+    can_resume: bool,
+    operation_attached: bool,
 }
 
 struct DownloadStore {
@@ -816,6 +819,8 @@ impl DownloadStore {
                                 status: if status == "En curso" || status == "Pausada" { "Interrumpida".into() } else { status.to_string() },
                                 received_bytes: item.get("received_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
                                 total_bytes: item.get("total_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                                can_resume: false,
+                                operation_attached: false,
                             });
                         }
                     }
@@ -853,39 +858,23 @@ impl DownloadStore {
     }
 
     fn start(&mut self, tab_id: u32, url: String, path: PathBuf) {
-        let entry = DownloadEntry { id: self.next_id, tab_id, url, path: path.to_string_lossy().to_string(), status: "En curso".into(), received_bytes: 0, total_bytes: 0 };
+        let entry = DownloadEntry { id: self.next_id, tab_id, url, path: path.to_string_lossy().to_string(), status: "En curso".into(), received_bytes: 0, total_bytes: 0, can_resume: false, operation_attached: false };
         self.next_id = self.next_id.saturating_add(1);
         self.entries.push_front(entry);
         self.trim_finished();
         self.save();
     }
 
-    fn finish(&mut self, tab_id: u32, url: &str, path: Option<PathBuf>, success: bool) {
-        let path_string = path.map(|value| value.to_string_lossy().to_string());
-        // La ruta identifica la descarga concreta. Solo recurrimos a la URL cuando
-        // WebView2 no proporciona ruta; nunca reasignamos un evento con ruta a otra fila.
-        let matching_index = path_string.as_ref()
-            .and_then(|target| self.entries.iter().position(|entry| {
-                entry.tab_id == tab_id
-                    && (entry.status == "En curso" || entry.status == "Pausada")
-                    && entry.path.as_str() == target.as_str()
-            }))
-            .or_else(|| if path_string.is_none() {
-                self.entries.iter().position(|entry| {
-                    entry.tab_id == tab_id
-                        && (entry.status == "En curso" || entry.status == "Pausada")
-                        && entry.url == url
-                })
-            } else { None });
-        if let Some(index) = matching_index {
-            let mut finished_id = None;
-            if let Some(entry) = self.entries.get_mut(index) {
-                if let Some(path) = path_string { entry.path = path; }
-                entry.status = if success { "Completada" } else { "Fallida" }.into();
-                if success && entry.total_bytes > 0 { entry.received_bytes = entry.total_bytes; }
-                finished_id = Some(entry.id);
-            }
-            if let Some(id) = finished_id { self.operations.remove(&id); }
+    fn apply_state(&mut self, id: u64, status: &str, path: Option<PathBuf>, received: u64, total: u64, can_resume: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            if let Some(path) = path { entry.path = path.to_string_lossy().to_string(); }
+            entry.status = status.to_string();
+            entry.received_bytes = received;
+            entry.total_bytes = total;
+            entry.can_resume = can_resume || status == "Pausada";
+            if status == "Completada" && total > 0 { entry.received_bytes = total; }
+            if status == "En curso" { entry.can_resume = false; }
+            if status != "Pausada" && !entry.can_resume { self.operations.remove(&id); }
         }
         self.trim_finished();
         self.save();
@@ -894,7 +883,7 @@ impl DownloadStore {
     fn trim_finished(&mut self) {
         while self.entries.len() > 50 {
             let oldest_finished = self.entries.iter().rposition(|entry| {
-                entry.status != "En curso" && entry.status != "Pausada"
+                entry.status != "En curso" && entry.status != "Pausada" && !entry.can_resume
             });
             if let Some(index) = oldest_finished {
                 self.entries.remove(index);
@@ -909,7 +898,7 @@ impl DownloadStore {
     fn save(&self) {
         let value = self.entries.iter().map(|entry| serde_json::json!({
             "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "status": entry.status,
-            "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes,
+            "received_bytes": entry.received_bytes, "total_bytes": entry.total_bytes, "can_resume": entry.can_resume,
         })).collect::<Vec<_>>();
         if let Ok(bytes) = serde_json::to_vec_pretty(&value) { let _ = fs::write(&self.history_path, bytes); }
     }
@@ -918,20 +907,20 @@ impl DownloadStore {
         self.entries.iter().map(|entry| serde_json::json!({
             "id": entry.id, "tab_id": entry.tab_id, "url": entry.url, "path": entry.path, "name": Path::new(&entry.path).file_name().and_then(|v| v.to_str()).unwrap_or("Descarga"),
             "status": entry.status,
-            "received": entry.received_bytes, "total": entry.total_bytes,
+            "received": entry.received_bytes, "total": entry.total_bytes, "canResume": entry.can_resume,
             "percent": if entry.total_bytes > 0 { (entry.received_bytes.saturating_mul(100) / entry.total_bytes).min(100) } else { 0 },
         })).collect()
     }
 
     fn active_id_for_download(&self, tab_id: u32, url: &str, path: &str) -> Option<u64> {
         let exact_path = self.entries.iter().find(|entry| {
-            entry.tab_id == tab_id && entry.status == "En curso" && !path.is_empty() && entry.path == path
+            entry.tab_id == tab_id && entry.status == "En curso" && !entry.operation_attached && !path.is_empty() && entry.path == path
         });
         exact_path.or_else(|| {
             // Si WebView2 no devuelve una ruta utilizable, solo se permite
             // asociar por URL cuando hay una única descarga candidata en esa pestaña.
             let mut candidates = self.entries.iter().filter(|entry| {
-                entry.tab_id == tab_id && entry.status == "En curso" && entry.url == url
+                entry.tab_id == tab_id && entry.status == "En curso" && !entry.operation_attached && entry.url == url
             });
             let candidate = candidates.next()?;
             if candidates.next().is_none() { Some(candidate) } else { None }
@@ -939,22 +928,23 @@ impl DownloadStore {
     }
 
     fn has_active_for_tab(&self, tab_id: u32) -> bool {
-        self.entries.iter().any(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada"))
+        self.entries.iter().any(|entry| entry.tab_id == tab_id && (entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume))
     }
 
     fn register_operation(&mut self, id: u64, operation: ICoreWebView2DownloadOperation) {
         self.operations.insert(id, operation);
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) { entry.operation_attached = true; }
+    }
+
+    fn mark_operation_attached(&mut self, id: u64) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) { entry.operation_attached = true; }
     }
 
     fn pause(&mut self, id: u64) -> bool {
         let succeeded = self.operations.get(&id)
             .map(|operation| unsafe { operation.Pause().is_ok() })
             .unwrap_or(false);
-        if succeeded {
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = "Pausada".into();
-            }
-        }
+        // StateChanged confirma la pausa; Pause() por sí solo no fija el estado.
         succeeded
     }
 
@@ -962,11 +952,7 @@ impl DownloadStore {
         let succeeded = self.operations.get(&id)
             .map(|operation| unsafe { operation.Resume().is_ok() })
             .unwrap_or(false);
-        if succeeded {
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = "En curso".into();
-            }
-        }
+        // StateChanged confirma el retorno a IN_PROGRESS; la operación se conserva.
         succeeded
     }
 
@@ -974,14 +960,7 @@ impl DownloadStore {
         let succeeded = self.operations.get(&id)
             .map(|operation| unsafe { operation.Cancel().is_ok() })
             .unwrap_or(false);
-        if succeeded {
-            self.operations.remove(&id);
-            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                entry.status = "Cancelada".into();
-            }
-            self.trim_finished();
-            self.save();
-        }
+        // Cancel() es asíncrono. StateChanged confirmará USER_CANCELED.
         succeeded
     }
 
@@ -997,7 +976,7 @@ impl DownloadStore {
     }
 
     fn clear_finished(&mut self) {
-        self.entries.retain(|entry| entry.status == "En curso" || entry.status == "Pausada");
+        self.entries.retain(|entry| entry.status == "En curso" || entry.status == "Pausada" || entry.can_resume);
         self.save();
     }
 }
