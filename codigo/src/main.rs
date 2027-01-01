@@ -1822,11 +1822,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Msg::Wa(js) => { let _ = bar.evaluate_script(&js); return; }
                 Msg::ProtonDismiss => {
-                    proton_popup_active.store(false, std::sync::atomic::Ordering::SeqCst);
-                    if let Some(view) = proton_popup.as_ref() {
-                        let _ = view.set_visible(false);
+                    if proton_popup_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        if let Some(view) = proton_popup.as_ref() {
+                            let _ = view.set_visible(false);
+                        }
+                        let _ = bar.evaluate_script("window.protonPopupClosed()");
                     }
-                    let _ = bar.evaluate_script("window.protonPopupClosed()");
                     return;
                 }
                 Msg::DownloadsPopupDismiss => {
