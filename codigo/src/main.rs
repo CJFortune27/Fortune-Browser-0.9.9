@@ -500,6 +500,7 @@ enum Msg {
     DialogDone(bool, String),
     Wa(String),
     ProtonLostFocus,
+    DownloadsPopupLostFocus,
     Ui(String),
     Url(u32, String),
     SourceUrl(u32, String),
@@ -1273,6 +1274,34 @@ fn proton_popup_bounds(window: &Window, argument: &str) -> Rect {
     }
 }
 
+fn downloads_popup_bounds(window: &Window, argument: &str) -> Rect {
+    let values: Vec<f64> = argument.split_whitespace()
+        .filter_map(|value| value.parse::<f64>().ok()).collect();
+    let size: LogicalSize<f64> = window.inner_size().to_logical(window.scale_factor());
+    // Ancho nominal de 360 DIP; se reduce en ventanas estrechas y limita su altura.
+    let width = 360.0_f64.min((size.width - 16.0).max(180.0));
+    let requested_x = values.first().copied().unwrap_or(size.width - width - 8.0);
+    let requested_y = values.get(1).copied().unwrap_or(BAR - 4.0);
+    let x = requested_x.clamp(8.0, (size.width - width - 8.0).max(8.0));
+    let y = requested_y.clamp(8.0, (size.height - 128.0).max(8.0));
+    let height = 380.0_f64.min((size.height - y - 8.0).max(120.0));
+    Rect {
+        position: LogicalPosition::new(x, y).into(),
+        size: LogicalSize::new(width, height).into(),
+    }
+}
+
+fn build_downloads_popup_html(theme: &str, accent: &str, downloads: &[serde_json::Value]) -> String {
+    let config = serde_json::json!({
+        "theme": theme,
+        "accent": accent,
+        "downloads": downloads,
+    }).to_string();
+    include_str!("downloads_popup.html")
+        .replace("/*__THEME_JS__*/", include_str!("theme.js"))
+        .replace("__POPUP_CONFIG__", &config)
+}
+
 fn tab_record(tab: &Tab) -> serde_json::Value {
     serde_json::json!({
         "id": tab.id,
@@ -1399,12 +1428,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Vista WebView2 flotante, alojada dentro de la ventana principal como desplegable.
     // Reutiliza el entorno/perfil que ya tiene instalada la extensión Proton.
     let mut proton_popup: Option<WebView> = None;
+    // El panel de descargas es una WebView hija efímera e independiente.
+    let mut downloads_popup: Option<WebView> = None;
     // Some(estaba_maximizada) mientras se está en pantalla completa.
     let mut fullscreen: Option<bool> = None;
     let proxy = events.create_proxy();
     let permission_proxy = proxy.clone();
     // Conserva una copia para los callbacks del desplegable fuera de make_tab.
     let proton_popup_proxy = proxy.clone();
+    let downloads_popup_proxy = proxy.clone();
     let shared_state = state.clone();
     let shared_downloads = downloads.clone();
     let shared_preferences = preferences.clone();
@@ -1519,6 +1551,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         match event {
             Event::LoopDestroyed => {
+                downloads_popup.take();
                 windows.clear();
                 return;
             }
@@ -1715,6 +1748,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let _ = bar.evaluate_script("window.protonPopupClosed()");
                 }
+                Msg::DownloadsPopupLostFocus => {
+                    downloads_popup.take();
+                    let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                    return;
+                }
                 Msg::Ui(message) => {
                     let (command, argument) = message.split_once(' ').unwrap_or((&message, ""));
                     let mut layout_changed = false;
@@ -1793,6 +1831,90 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(view) = proton_popup.as_ref() {
                                 let _ = view.set_visible(false);
                             }
+                        }
+                        "downloads-popup-open" => {
+                            let bounds = downloads_popup_bounds(&window, argument);
+                            if let Some(view) = downloads_popup.as_ref() {
+                                let _ = view.set_bounds(bounds);
+                                let _ = view.set_visible(true);
+                                let _ = view.focus();
+                            } else {
+                                let popup_html = {
+                                    let prefs = preferences.borrow();
+                                    let entries = downloads.borrow().snapshot();
+                                    build_downloads_popup_html(&prefs.theme, &prefs.accent, &entries)
+                                };
+                                let popup_ipc_proxy = downloads_popup_proxy.clone();
+                                match WebViewBuilder::new()
+                                    .with_environment(bar.environment())
+                                    .with_browser_extensions_enabled(true)
+                                    .with_bounds(bounds)
+                                    .with_html(popup_html)
+                                    .with_ipc_handler(move |request| {
+                                        let _ = popup_ipc_proxy.send_event(Msg::Ui(request.into_body()));
+                                    })
+                                    .build_as_child(&window)
+                                {
+                                    Ok(view) => {
+                                        let focus_proxy = downloads_popup_proxy.clone();
+                                        let key_proxy = downloads_popup_proxy.clone();
+                                        unsafe {
+                                            let controller = view.controller();
+                                            let mut focus_token = Default::default();
+                                            let focus_handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
+                                                let _ = focus_proxy.send_event(Msg::DownloadsPopupLostFocus);
+                                                Ok(())
+                                            }));
+                                            let _ = controller.add_LostFocus(&focus_handler, &mut focus_token);
+
+                                            let mut key_token = Default::default();
+                                            let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                                                let Some(args) = args else { return Ok(()) };
+                                                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                                                let mut key = 0u32;
+                                                unsafe {
+                                                    args.KeyEventKind(&mut kind)?;
+                                                    args.VirtualKey(&mut key)?;
+                                                }
+                                                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == 0x1B {
+                                                    unsafe { args.SetHandled(true)?; }
+                                                    let _ = key_proxy.send_event(Msg::DownloadsPopupLostFocus);
+                                                }
+                                                Ok(())
+                                            }));
+                                            let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
+                                        }
+                                        downloads_popup = Some(view);
+                                        if let Some(view) = downloads_popup.as_ref() {
+                                            let _ = view.set_visible(true);
+                                            let _ = view.focus();
+                                        }
+                                    }
+                                    Err(error) => {
+                                        let message = serde_json::to_string(&format!("No se pudo abrir el panel de descargas: {error}"))
+                                            .unwrap_or_else(|_| "\"No se pudo abrir el panel de descargas\"".into());
+                                        let _ = bar.evaluate_script(&format!("window.downloadsPopupError({message})"));
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        "downloads-popup-position" => {
+                            if let Some(view) = downloads_popup.as_ref() {
+                                let _ = view.set_bounds(downloads_popup_bounds(&window, argument));
+                            }
+                            return;
+                        }
+                        "downloads-popup-close" => {
+                            downloads_popup.take();
+                            let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                            return;
+                        }
+                        "downloads-popup-manager" => {
+                            downloads_popup.take();
+                            let _ = bar.evaluate_script("window.downloadsPopupClosed()");
+                            panel = "downloads".into();
+                            layout_changed = true;
                         }
                         "exitfs" => { let _ = native_proxy.send_event(Msg::ExitFullscreen); }
                         "suggest" => {
@@ -1888,8 +2010,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "panel" => {
                             let requested = argument.trim();
-                            panel = if panel == requested || requested.is_empty() { String::new() } else { requested.to_string() };
-                            layout_changed = true;
+                            // El desplegable rápido ya no forma parte del panel de la barra.
+                            if requested != "downloads-quick" {
+                                panel = if panel == requested || requested.is_empty() { String::new() } else { requested.to_string() };
+                                layout_changed = true;
+                            }
                         }
                         "bookmark-add" => {
                             if let Ok(mut data) = browser_data.try_borrow_mut() {
@@ -2272,12 +2397,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "googleOAuthConfigured": option_env!("FORTUNE_GOOGLE_CLIENT_ID").is_some(),
             "customIcon": data_dir.join("custom-icon.rgba").exists(),
             "shield": shield.snapshot(current_tab.id, &current_tab.url),
-            "downloads": downloads_snapshot,
+            "downloads": &downloads_snapshot,
             "bookmarks": bookmarks_snapshot,
             "history": history_snapshot,
         });
         detached_download_tabs.retain(|(tab_id, _)| downloads.borrow().has_active_for_tab(*tab_id));
         let _ = bar.evaluate_script(&format!("render({data})"));
+        if let Some(view) = downloads_popup.as_ref() {
+            let popup_payload = serde_json::json!({
+                "downloads": &downloads_snapshot,
+                "theme": &preferences.theme,
+                "accent": &preferences.accent,
+            }).to_string();
+            let _ = view.evaluate_script(&format!("window.updateDownloadsPopup({popup_payload})"));
+        }
         count_refresh_pending = false;
         last_shield_refresh = Instant::now();
     });

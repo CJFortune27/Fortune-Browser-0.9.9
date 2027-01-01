@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Descargas recientes - Fortune Browser</title>
+<style>
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;overflow:hidden}
+body{font-family:"Segoe UI",Arial,sans-serif;background:var(--surface,#211c28);color:var(--text,#f2ecf4);padding:0}
+button{font:inherit;cursor:pointer;border:1px solid var(--line,#463a50);border-radius:7px;background:var(--surface2,#352c3d);color:var(--text,#f2ecf4);padding:5px 9px;font-size:10px;min-height:27px}
+button:hover{filter:brightness(1.12)}
+button:focus-visible{outline:2px solid var(--accent2,#d4a65e);outline-offset:2px}
+.primary{background:var(--accent,#a83250);border-color:var(--accent,#a83250);color:var(--on-accent,#fff);font-weight:650}
+#popup{height:100%;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line,#463a50);border-radius:11px;background:var(--surface,#211c28);box-shadow:0 8px 26px rgba(0,0,0,.24);padding:11px 12px 10px;overflow:hidden}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;margin-bottom:9px}
+.heading{min-width:0}
+h1{font-size:14px;line-height:18px;margin:0;font-weight:700}
+.subtitle{font-size:10px;color:var(--muted,#b4a8ba);margin-top:2px}
+#close{width:27px;min-width:27px;height:26px;min-height:26px;padding:0;font-size:18px;line-height:1}
+#list{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;gap:6px;overflow:auto;padding-right:2px}
+.entry-row{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:7px 8px;border:1px solid var(--line,#463a50);border-radius:8px;background:var(--surface2,#352c3d)}
+.entry-main{flex:1;min-width:0}
+.entry-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:650}
+.entry-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted,#b4a8ba);font-size:9px;margin-top:2px}
+.download-speed{font-size:9px;color:var(--muted,#b4a8ba);margin-top:3px}
+.progress-track{height:4px;background:var(--line,#463a50);border-radius:5px;overflow:hidden;margin-top:6px}
+.progress-fill{height:100%;background:var(--accent2,#d4a65e);border-radius:5px;transition:width .18s ease}
+.entry-status{flex:0 0 auto;color:var(--good,#74c69d);font-size:9px;white-space:nowrap;padding-top:1px;text-align:right}
+.entry-status.failed{color:var(--danger,#e08b8b)}
+.entry-actions{display:flex;flex:0 0 auto;flex-direction:column;gap:4px}
+.entry-actions button{min-width:55px;min-height:24px;padding:3px 6px;font-size:9px}
+.empty-state{display:grid;place-items:center;flex:1;min-height:90px;padding:16px;text-align:center;color:var(--muted,#b4a8ba);font-size:11px}
+footer{display:flex;justify-content:flex-end;flex:0 0 auto;border-top:1px solid var(--line,#463a50);margin-top:9px;padding-top:8px}
+@media(max-height:220px){#popup{padding:7px}.entry-row{padding:4px 6px}header{margin-bottom:5px}footer{margin-top:5px;padding-top:5px}}
+@media(max-width:250px){.entry-row{gap:4px;padding:5px}.entry-status{font-size:8px}.entry-actions button{min-width:47px;font-size:8px}}
+@media(prefers-reduced-motion:reduce){.progress-fill{transition:none}button{transition:none}}
+</style>
+</head>
+<body>
+<section id="popup" aria-label="Descargas recientes">
+  <header>
+    <div class="heading"><h1>Descargas recientes</h1><div class="subtitle">Progreso de tus archivos</div></div>
+    <button id="close" type="button" title="Cerrar" aria-label="Cerrar">×</button>
+  </header>
+  <div id="list" class="entry-list"><div class="empty-state">Todavía no hay descargas.</div></div>
+  <footer><button id="manager" class="primary" type="button">Abrir gestor completo</button></footer>
+</section>
+<script>
+/*__THEME_JS__*/
+const CONFIG=__POPUP_CONFIG__;
+FortuneTheme.apply(CONFIG.theme||'wine',CONFIG.accent||'');
+const ipcSend=(command,args='')=>ipc.postMessage(args?command+' '+args:command);
+const list=document.getElementById('list');
+const speedSamples=new Map();
+function formatBytes(bytes){
+  if(!Number.isFinite(bytes)||bytes<=0)return '0 B';
+  const units=['B','KB','MB','GB','TB'];let value=bytes,index=0;
+  while(value>=1024&&index<units.length-1){value/=1024;index++}
+  return value.toFixed(index===0?0:1)+' '+units[index];
+}
+function addAction(container,label,command,id){
+  const button=document.createElement('button');button.type='button';button.textContent=label;
+  button.onclick=()=>ipcSend(command,String(id));container.appendChild(button);
+}
+function renderDownloads(entries){
+  list.replaceChildren();
+  const visible=(entries||[]).slice(0,5);
+  if(!visible.length){
+    const empty=document.createElement('div');empty.className='empty-state';
+    empty.textContent='Todavía no hay descargas.';list.appendChild(empty);return;
+  }
+  visible.forEach(entry=>{
+    const row=document.createElement('div');row.className='entry-row';
+    const main=document.createElement('div');main.className='entry-main';
+    const name=document.createElement('div');name.className='entry-name';
+    name.textContent=entry.name||'Descarga';name.title=entry.name||'';
+    const meta=document.createElement('div');meta.className='entry-meta';
+    const received=Number(entry.received||0),total=Number(entry.total||0);
+    const now=performance.now(),sample=speedSamples.get(entry.id);
+    let speed=0;
+    if(sample&&now>sample.time)speed=Math.max(0,(received-sample.bytes)*1000/(now-sample.time));
+    speedSamples.set(entry.id,{bytes:received,time:now});
+    meta.textContent=((entry.status==='En curso'||entry.status==='Pausada'||entry.canResume)&&total>0
+      ?formatBytes(received)+' / '+formatBytes(total)+' · ':'')+(entry.url||entry.path||'');
+    meta.title=entry.path||entry.url||'';main.append(name,meta);
+    if(entry.status==='En curso'&&speed>0){
+      const speedNode=document.createElement('div');speedNode.className='download-speed';
+      speedNode.textContent=formatBytes(speed)+'/s';main.appendChild(speedNode);
+    }
+    if(entry.status==='En curso'||entry.status==='Pausada'||entry.canResume){
+      const track=document.createElement('div');track.className='progress-track';
+      const fill=document.createElement('div');fill.className='progress-fill';
+      fill.style.width=Math.max(0,Math.min(100,Number(entry.percent||0)))+'%';
+      track.appendChild(fill);main.appendChild(track);
+    }
+    row.appendChild(main);
+    const status=document.createElement('span');
+    status.className='entry-status'+(['Fallida','Interrumpida','Cancelada'].includes(entry.status)?' failed':'');
+    status.textContent=(entry.status==='En curso'||entry.status==='Pausada'||entry.canResume)&&total>0
+      ?String(entry.percent||0)+'% · '+(entry.status||''): (entry.status||'');
+    row.appendChild(status);
+    const actions=document.createElement('div');actions.className='entry-actions';
+    if(entry.status==='En curso'){
+      addAction(actions,'Pausar','download-pause',entry.id);
+      addAction(actions,'Cancelar','download-cancel',entry.id);
+    }else if(entry.status==='Pausada'||(entry.status==='Interrumpida'&&entry.canResume)){
+      addAction(actions,'Reanudar','download-resume',entry.id);
+      addAction(actions,'Cancelar','download-cancel',entry.id);
+    }else if(entry.status==='Completada'){
+      addAction(actions,'Abrir','download-open',entry.id);
+      addAction(actions,'Ubicar','download-reveal',entry.id);
+    }else if(entry.status==='Fallida'||entry.status==='Interrumpida'){
+      addAction(actions,'Ubicar','download-reveal',entry.id);
+    }
+    row.appendChild(actions);list.appendChild(row);
+  });
+}
+let currentTheme=CONFIG.theme||'wine',currentAccent=CONFIG.accent||'';
+window.updateDownloadsPopup=payload=>{
+  if(!payload)return;
+  const theme=payload.theme||'wine',accent=payload.accent||'';
+  if(theme!==currentTheme||accent!==currentAccent){
+    currentTheme=theme;currentAccent=accent;FortuneTheme.apply(theme,accent);
+  }
+  renderDownloads(payload.downloads||[]);
+};
+document.getElementById('close').addEventListener('click',()=>ipcSend('downloads-popup-close'));
+document.getElementById('manager').addEventListener('click',()=>ipcSend('downloads-popup-manager'));
+renderDownloads(CONFIG.downloads||[]);
+</script>
+</body>
+</html>
