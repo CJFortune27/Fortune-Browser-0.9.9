@@ -45,7 +45,7 @@ function palette(theme,accent){
 }
 function apply(theme,accent,root=document.documentElement){
   const p=palette(theme,accent);
-  for(const[k,v]of Object.entries({bg:p.bg,surface:p.surface,surface2:p.surface2,text:p.text,muted:p.muted,line:p.line,accent:p.accent,accent2:p.accent2,'on-accent':p.onAccent,good:p.good,danger:p.danger}))root.style.setProperty('--'+k,v);
+  for(const[k,v]of Object.entries({bg:p.bg,surface:p.surface,surface2:p.surface2,text:p.text,muted:p.muted,line:p.line,accent:p.accent,accent2:p.accent2,'on-accent':p.onAccent,good:p.good,danger:p.danger,'font-ui':'"Segoe UI",Arial,sans-serif','space-1':'4px','space-2':'8px','space-3':'12px','space-4':'16px','radius-sm':'7px','radius-md':'9px','radius-lg':'12px'}))root.style.setProperty('--'+k,v);
   root.style.colorScheme=p.light?'light':'dark';
   return p;
 }
