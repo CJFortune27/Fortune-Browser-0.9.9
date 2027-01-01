@@ -501,6 +501,7 @@ enum Msg {
     Wa(String),
     ProtonLostFocus,
     DownloadsPopupLostFocus,
+    DownloadsPopupReady,
     Ui(String),
     Url(u32, String),
     SourceUrl(u32, String),
@@ -1757,6 +1758,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = bar.evaluate_script("window.downloadsPopupClosed()");
                     return;
                 }
+                Msg::DownloadsPopupReady => {}
                 Msg::Ui(message) => {
                     let (command, argument) = message.split_once(' ').unwrap_or((&message, ""));
                     let mut layout_changed = false;
@@ -1849,11 +1851,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     build_downloads_popup_html(&prefs.theme, &prefs.accent, &entries)
                                 };
                                 let popup_ipc_proxy = downloads_popup_proxy.clone();
+                                let popup_ready_proxy = downloads_popup_proxy.clone();
                                 match WebViewBuilder::new()
                                     .with_environment(bar.environment())
                                     .with_browser_extensions_enabled(true)
                                     .with_bounds(bounds)
                                     .with_html(popup_html)
+                                    .with_on_page_load_handler(move |event, _url| {
+                                        if matches!(event, PageLoadEvent::Finished) {
+                                            let _ = popup_ready_proxy.send_event(Msg::DownloadsPopupReady);
+                                        }
+                                    })
                                     .with_ipc_handler(move |request| {
                                         let _ = popup_ipc_proxy.send_event(Msg::Ui(request.into_body()));
                                     })
